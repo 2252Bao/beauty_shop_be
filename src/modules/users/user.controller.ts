@@ -1,0 +1,36 @@
+import type { NextFunction, Request, Response } from "express";
+import { UserService } from "./user.service";
+import { createUserSchema, listUsersQuerySchema } from "./user.schema";
+
+const userService = new UserService();
+
+export class UserController {
+  async getList(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = listUsersQuerySchema.parse(req.query);
+      const data = await userService.getUsers(query);
+      return res.status(200).json({ success: true, message: "Lấy danh sách người dùng thành công", data });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  async create(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = createUserSchema.parse(req.body);
+      const data = await userService.createUser(input);
+      return res.status(201).json({ success: true, message: "Tạo tài khoản nhân viên thành công", data });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  async getMe(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await userService.getMe(req.user!.userId);
+      return res.status(200).json({ success: true, message: "Lấy thông tin tài khoản thành công", data });
+    } catch (error) {
+      return next(error);
+    }
+  }
+}
