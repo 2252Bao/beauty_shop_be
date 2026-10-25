@@ -68,3 +68,8 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   }
   return next();
 }
+
+export const requirePermission = (permission: string) => {
+  return (req: Request, res: Response, next: NextFunction) => {
+  };
+};
