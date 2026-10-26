@@ -9,6 +9,9 @@ import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
 import categoryRoutes from "./modules/categories/category.routes";
 import productRoutes from "./modules/products/product.routes";
+import inventoryRoutes from "./modules/inventory/inventory.routes";
+import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
+import supplierRoutes from "./modules/suppliers/supplier.routes";
 
 import prisma from "./config/prisma";
 
@@ -36,6 +39,10 @@ app.use("/api/v1/rbac", rbacRoutes);
 app.use("/api/v1/categories", categoryRoutes);
 app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/products", productRoutes);
+app.use("/api/v1/suppliers", supplierRoutes);
+app.use("/api/v1/purchase-orders", purchaseOrderRoutes);
+app.use("/api/v1/inventory", inventoryRoutes);
+
 
 // Middleware xử lý 404 (Không tìm thấy route)
 app.use((_req: Request, res: Response) => {
