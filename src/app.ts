@@ -4,6 +4,7 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import authRoutes from "./modules/auth/auth.routes";
 import customerRoutes from "./modules/customers/customer.routes";
+import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
 import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
 import userRoutes from "./modules/users/user.routes";
@@ -29,6 +30,7 @@ app.get("/api/health", async (_req: Request, res: Response) => {
 // 2. GẮN CÁC ROUTE NGHIỆP VỤ TẠI ĐÂY (trước 404)
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/customers", customerRoutes);
+app.use("/api/v1/loyalty-config", loyaltyRoutes);
 app.use("/api/v1/shifts", shiftRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
