@@ -148,4 +148,40 @@ export class UserService {
     const { userRoles: _userRoles, ...profile } = user;
     return { ...profile, roles, permissions: Array.from(permissions) };
   }
+
+  async unlock(username: string) {
+    const user = await prisma.user.findUnique({
+      where: { username },
+      select: { id: true, username: true, status: true },
+    });
+    if (!user) {
+      throw createServiceError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản");
+    }
+    if (user.status !== "ACTIVE") {
+      throw createServiceError(
+        409,
+        "USER_ACCOUNT_INACTIVE",
+        "Tài khoản đã bị vô hiệu hóa; mở khóa không kích hoạt lại tài khoản",
+      );
+    }
+
+    const result = await prisma.user.updateMany({
+      where: { id: user.id, status: "ACTIVE" },
+      data: { failedLoginCount: 0, lockedUntil: null },
+    });
+    if (result.count === 0) {
+      throw createServiceError(
+        409,
+        "USER_ACCOUNT_INACTIVE",
+        "Tài khoản đã bị vô hiệu hóa; mở khóa không kích hoạt lại tài khoản",
+      );
+    }
+
+    return {
+      username: user.username,
+      status: "ACTIVE",
+      failedLoginCount: 0,
+      lockedUntil: null,
+    };
+  }
 }

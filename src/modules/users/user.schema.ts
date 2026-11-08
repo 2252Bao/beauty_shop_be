@@ -17,5 +17,7 @@ export const listUsersQuerySchema = z.object({
   pageSize: z.coerce.number().int().positive().max(100).default(20),
 });
 
+export const usernameParamSchema = z.string().trim().min(1);
+
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
