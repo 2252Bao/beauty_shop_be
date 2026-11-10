@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from "express";
 import { CategoryService } from "./category.service";
 import {
+  categoryCodeParamSchema,
   createCategorySchema,
-  idParamSchema,
   listCategoriesQuerySchema,
   updateCategorySchema,
 } from "./category.schema";
@@ -24,8 +24,8 @@ export class CategoryController {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const category = await categoryService.getCategoryById(id);
+      const { categoryCode } = categoryCodeParamSchema.parse(req.params);
+      const category = await categoryService.getCategoryByCode(categoryCode);
       return res.status(200).json({ success: true, message: "Lấy thông tin danh mục thành công", data: category });
     } catch (error) {
       next(error);
@@ -44,9 +44,9 @@ export class CategoryController {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
+      const { categoryCode } = categoryCodeParamSchema.parse(req.params);
       const data = updateCategorySchema.parse(req.body);
-      const category = await categoryService.updateCategory(id, data, ctxOf(req));
+      const category = await categoryService.updateCategory(categoryCode, data, ctxOf(req));
       return res.status(200).json({ success: true, message: "Cập nhật danh mục thành công", data: category });
     } catch (error) {
       next(error);
@@ -55,8 +55,8 @@ export class CategoryController {
 
   async deactivate(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const category = await categoryService.deactivateCategory(id, ctxOf(req));
+      const { categoryCode } = categoryCodeParamSchema.parse(req.params);
+      const category = await categoryService.deactivateCategory(categoryCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã ngừng sử dụng danh mục", data: category });
     } catch (error) {
       next(error);
@@ -65,8 +65,8 @@ export class CategoryController {
 
   async remove(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      await categoryService.deleteCategory(id, ctxOf(req));
+      const { categoryCode } = categoryCodeParamSchema.parse(req.params);
+      await categoryService.deleteCategory(categoryCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Xóa danh mục thành công" });
     } catch (error) {
       next(error);
