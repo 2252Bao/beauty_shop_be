@@ -70,6 +70,37 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
 }
 
 export const requirePermission = (permission: string) => {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        return sendAuthError(res, 401, "AUTH_UNAUTHORIZED", "Vui lòng đăng nhập");
+      }
+
+      // ADMIN role bypasses all permission checks
+      if (req.user.roles.includes("ADMIN")) {
+        return next();
+      }
+
+      const roles = await prisma.role.findMany({
+        where: { roleCode: { in: req.user.roles } },
+        select: {
+          rolePermissions: {
+            select: { permission: { select: { permissionCode: true } } },
+          },
+        },
+      });
+
+      const userPermissions = new Set(
+        roles.flatMap((r) => r.rolePermissions.map((rp) => rp.permission.permissionCode))
+      );
+
+      if (!userPermissions.has(permission)) {
+        return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
+      }
+
+      return next();
+    } catch (error) {
+      return next(error);
+    }
   };
 };
