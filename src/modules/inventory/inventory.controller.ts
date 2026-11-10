@@ -3,10 +3,10 @@ import { InventoryService } from "./inventory.service";
 import {
   batchesQuerySchema,
   batchIdParamSchema,
-  expiryQuerySchema,
+  expiryAlertsQuerySchema,
   listStockQuerySchema,
   movementsQuerySchema,
-  productIdParamSchema,
+  skuParamSchema,
 } from "./inventory.schema";
 
 const inventoryService = new InventoryService();
@@ -24,9 +24,9 @@ export class InventoryController {
 
   async getProductBatches(req: Request, res: Response, next: NextFunction) {
     try {
-      const { productId } = productIdParamSchema.parse(req.params);
+      const { sku } = skuParamSchema.parse(req.params);
       const query = batchesQuerySchema.parse(req.query);
-      const result = await inventoryService.getProductBatches(productId, query);
+      const result = await inventoryService.getProductBatches(sku, query);
       return res.status(200).json({ success: true, message: "Lấy danh sách lô thành công", data: result });
     } catch (error) {
       next(error);
@@ -44,11 +44,11 @@ export class InventoryController {
     }
   }
 
-  async getExpiry(req: Request, res: Response, next: NextFunction) {
+  async getExpiryAlerts(req: Request, res: Response, next: NextFunction) {
     try {
-      const query = expiryQuerySchema.parse(req.query);
-      const result = await inventoryService.getExpiryList(query);
-      return res.status(200).json({ success: true, message: "Lấy danh sách theo dõi hạn dùng thành công", data: result });
+      const query = expiryAlertsQuerySchema.parse(req.query);
+      const result = await inventoryService.getExpiryAlerts(query);
+      return res.status(200).json({ success: true, message: "Lấy danh sách cảnh báo hạn dùng thành công", data: result });
     } catch (error) {
       next(error);
     }

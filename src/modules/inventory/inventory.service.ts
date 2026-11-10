@@ -3,21 +3,9 @@ import prisma from "../../config/prisma";
 import { AppError } from "../../utils/app-error";
 import { addDays, endOfDayVN, parseDateOnly, startOfDayVN, todayVN } from "../../utils/date";
 import { describeBatch, summarizeBatches } from "./inventory.logic";
-import type { BatchesQuery, ExpiryQuery, ListStockQuery, MovementsQuery } from "./inventory.schema";
+import type { BatchesQuery, ExpiryAlertsQuery, ListStockQuery, MovementsQuery } from "./inventory.schema";
 
 const DEFAULT_WARNING_DAYS = 60; // DATABASE.md: EXPIRY_WARNING_DAYS = 60
-
-const productSelect = {
-  id: true,
-  sku: true,
-  barcode: true,
-  productName: true,
-  unit: true,
-  status: true,
-  minStockAlert: true,
-  category: { select: { id: true, categoryCode: true, categoryName: true } },
-  brand: { select: { id: true, brandCode: true, brandName: true } },
-} satisfies Prisma.ProductSelect;
 
 /** Ngưỡng cận hạn N ngày lấy từ SYSTEM_SETTINGS; chưa cấu hình thì dùng 60. */
 async function getWarningDays(): Promise<number> {
@@ -27,15 +15,12 @@ async function getWarningDays(): Promise<number> {
 }
 
 export class InventoryService {
-  // ───────── UC05 bước 1–3: sản phẩm + tổng tồn ─────────
+  // ───────── UC-STK-02 bước 1–3: sản phẩm + tổng tồn ─────────
   async listStock(query: ListStockQuery) {
     const { page, pageSize } = query;
     const [today, warnDays] = [todayVN(), await getWarningDays()];
 
     const conds: Prisma.ProductWhereInput[] = [];
-    if (query.status) conds.push({ status: query.status });
-    if (query.categoryId) conds.push({ categoryId: query.categoryId });
-    if (query.brandId) conds.push({ brandId: query.brandId });
     if (query.keyword) {
       conds.push({
         OR: [
@@ -54,7 +39,9 @@ export class InventoryService {
       prisma.product.findMany({
         where,
         select: {
-          ...productSelect,
+          sku: true,
+          productName: true,
+          unit: true,
           batches: { select: { expDate: true, onHandQty: true, blockedQty: true, lockedByCheckId: true } },
         },
         orderBy: { productName: "asc" },
@@ -68,32 +55,35 @@ export class InventoryService {
     return { items, page, pageSize, totalItems, expiryWarningDays: warnDays };
   }
 
-  // ───────── UC05 bước 4–5: các lô của một sản phẩm (xếp theo hạn dùng, lô cũ nhất trước) ─────────
-  async getProductBatches(productId: number, query: BatchesQuery) {
-    const product = await prisma.product.findUnique({ where: { id: productId }, select: productSelect });
-    if (!product) throw new AppError(404, "INV_PRODUCT_NOT_FOUND", "Không tìm thấy sản phẩm");
+  // ───────── UC-STK-02 bước 4–5: các lô của một sản phẩm (hạn dùng gần nhất trước) ─────────
+  async getProductBatches(sku: string, query: BatchesQuery) {
+    const product = await prisma.product.findUnique({
+      where: { sku },
+      select: { id: true, sku: true, productName: true, unit: true },
+    });
+    if (!product) throw new AppError(404, "PROD_NOT_FOUND", "Không tìm thấy sản phẩm");
 
     const [today, warnDays] = [todayVN(), await getWarningDays()];
     const rows = await prisma.batch.findMany({
-      where: { productId, ...(query.includeEmpty === "true" ? {} : { onHandQty: { gt: 0 } }) },
+      where: { productId: product.id, ...(query.includeEmpty === "true" ? {} : { onHandQty: { gt: 0 } }) },
       orderBy: [{ expDate: "asc" }, { id: "asc" }],
     });
 
     return {
-      product,
+      product: { sku: product.sku, productName: product.productName, unit: product.unit },
       summary: summarizeBatches(rows, today, warnDays),
       batches: rows.map((b) => describeBatch(b, today, warnDays)),
       expiryWarningDays: warnDays,
     };
   }
 
-  // ───────── UC05 bước 6: lịch sử nhập, xuất, điều chỉnh của một lô (thẻ kho) ─────────
+  // ───────── UC-STK-02 bước 6: lịch sử nhập, xuất, điều chỉnh của một lô (thẻ kho) ─────────
   async getBatchMovements(batchId: number, query: MovementsQuery) {
     const batch = await prisma.batch.findUnique({
       where: { id: batchId },
-      include: { product: { select: { id: true, sku: true, productName: true, unit: true } } },
+      include: { product: { select: { sku: true, productName: true, unit: true } } },
     });
-    if (!batch) throw new AppError(404, "INV_BATCH_NOT_FOUND", "Không tìm thấy lô hàng");
+    if (!batch) throw new AppError(404, "STK_BATCH_NOT_FOUND", "Không tìm thấy lô hàng");
 
     const [today, warnDays] = [todayVN(), await getWarningDays()];
     const { page, pageSize } = query;
@@ -116,12 +106,12 @@ export class InventoryService {
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { user: { select: { id: true, fullName: true, employeeCode: true } } },
+        include: { user: { select: { fullName: true } } },
       }),
       prisma.stockMovement.count({ where }),
     ]);
 
-    // Chứng từ gốc: hiện mới tra được mã phiếu nhập; các loại khác bổ sung khi module tương ứng xong.
+    // Chứng từ gốc: hiện tra được mã phiếu nhập; các loại khác bổ sung khi module tương ứng xong.
     const poIds = rows.filter((r) => r.referenceType === "PURCHASE").map((r) => Number(r.referenceId));
     const pos = poIds.length
       ? await prisma.purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poCode: true } })
@@ -138,11 +128,11 @@ export class InventoryService {
       balanceAfter: r.balanceAfter,
       reason: r.reason,
       createdAt: r.createdAt,
-      createdBy: r.user,
+      createdBy: r.user?.fullName ?? null,
     }));
 
     return {
-      batch: { ...describeBatch(batch, today, warnDays), product: batch.product },
+      batch: { ...describeBatch(batch, today, warnDays), sku: batch.product.sku, productName: batch.product.productName },
       items,
       page,
       pageSize,
@@ -150,13 +140,13 @@ export class InventoryService {
     };
   }
 
-  // ───────── UC06: lô cận hạn / hết hạn còn tồn ─────────
-  async getExpiryList(query: ExpiryQuery) {
+  // ───────── UC-STK-03: lô cận hạn / hết hạn còn tồn ─────────
+  async getExpiryAlerts(query: ExpiryAlertsQuery) {
     const { page, pageSize } = query;
     const [today, warnDays] = [todayVN(), await getWarningDays()];
     const limit = addDays(today, warnDays);
 
-    // Phạm vi hạn dùng theo trạng thái; ALL = hết hạn + cận hạn (các lô cần theo dõi)
+    // Phạm vi hạn dùng theo trạng thái; không gửi status = hết hạn + cận hạn
     const statusRange: Prisma.DateTimeFilter =
       query.status === "EXPIRED"
         ? { lt: parseDateOnly(today) }
@@ -164,24 +154,15 @@ export class InventoryService {
           ? { gte: parseDateOnly(today), lte: parseDateOnly(limit) }
           : { lte: parseDateOnly(limit) };
 
-    const productFilter: Prisma.BatchWhereInput = {
+    const base: Prisma.BatchWhereInput = {
       onHandQty: { gt: 0 }, // chỉ lô còn tồn
-      ...(query.productId ? { productId: query.productId } : {}),
-      ...(query.keyword
-        ? {
-            OR: [
-              { lotCode: { contains: query.keyword, mode: "insensitive" } },
-              { product: { sku: { contains: query.keyword, mode: "insensitive" } } },
-              { product: { productName: { contains: query.keyword, mode: "insensitive" } } },
-            ],
-          }
-        : {}),
+      ...(query.sku ? { product: { sku: query.sku } } : {}),
     };
 
-    const expConds: Prisma.BatchWhereInput[] = [{ expDate: statusRange }];
-    if (query.expFrom) expConds.push({ expDate: { gte: parseDateOnly(query.expFrom) } });
-    if (query.expTo) expConds.push({ expDate: { lte: parseDateOnly(query.expTo) } });
-    const where: Prisma.BatchWhereInput = { AND: [productFilter, ...expConds] };
+    const conds: Prisma.BatchWhereInput[] = [base, { expDate: statusRange }];
+    if (query.expFrom) conds.push({ expDate: { gte: parseDateOnly(query.expFrom) } });
+    if (query.expTo) conds.push({ expDate: { lte: parseDateOnly(query.expTo) } });
+    const where: Prisma.BatchWhereInput = { AND: conds };
 
     const [rows, totalItems, expiredBatches, nearExpiryBatches] = await Promise.all([
       prisma.batch.findMany({
@@ -189,31 +170,30 @@ export class InventoryService {
         orderBy: [{ expDate: "asc" }, { id: "asc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { product: { select: { id: true, sku: true, productName: true, unit: true } } },
+        include: { product: { select: { sku: true, productName: true, unit: true } } },
       }),
       prisma.batch.count({ where }),
-      prisma.batch.count({ where: { AND: [productFilter, { expDate: { lt: parseDateOnly(today) } }] } }),
+      prisma.batch.count({ where: { AND: [base, { expDate: { lt: parseDateOnly(today) } }] } }),
       prisma.batch.count({
-        where: { AND: [productFilter, { expDate: { gte: parseDateOnly(today), lte: parseDateOnly(limit) } }] },
+        where: { AND: [base, { expDate: { gte: parseDateOnly(today), lte: parseDateOnly(limit) } }] },
       }),
     ]);
 
     const items = rows.map((b) => {
       const d = describeBatch(b, today, warnDays);
       return {
-        batchId: b.id,
-        productId: b.product.id,
         sku: b.product.sku,
         productName: b.product.productName,
         unit: b.product.unit,
+        batchId: b.id,
         lotCode: b.lotCode,
         expDate: d.expDate,
-        daysToExpiry: d.daysToExpiry,
-        expiryStatus: d.expiryStatus,
-        isLocked: d.isLocked,
+        daysLeft: d.daysLeft,
         onHandQty: d.onHandQty,
         blockedQty: d.blockedQty,
-        sellableQty: d.sellableQty,
+        availableQty: d.availableQty,
+        isLocked: d.isLocked,
+        status: d.status,
       };
     });
 

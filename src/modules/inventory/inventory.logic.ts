@@ -1,25 +1,25 @@
 import { daysBetween, dateOnly } from "../../utils/date";
 
-export type ExpiryStatus = "EXPIRED" | "NEAR_EXPIRY" | "OK";
+export type ExpiryStatus = "EXPIRED" | "NEAR_EXPIRY" | "VALID";
 
 /**
  * UC06: hạn trước hôm nay = hết hạn; từ hôm nay đến N ngày tới = cận hạn
- * (hàng còn dùng được hết ngày ghi trên hạn).
+ * (hàng còn dùng được hết ngày ghi trên hạn); còn lại = còn hạn.
  */
 export function expiryStatusOf(expDate: string, today: string, warnDays: number): ExpiryStatus {
   const days = daysBetween(today, expDate);
   if (days < 0) return "EXPIRED";
   if (days <= warnDays) return "NEAR_EXPIRY";
-  return "OK";
+  return "VALID";
 }
 
 /** DATABASE.md: bán được = tồn - chặn, chỉ khi chưa hết hạn và lô không bị khóa kiểm kho. */
-export function sellableQtyOf(
+export function availableQtyOf(
   b: { onHandQty: number; blockedQty: number },
-  expiry: ExpiryStatus,
+  status: ExpiryStatus,
   isLocked: boolean,
 ): number {
-  if (expiry === "EXPIRED" || isLocked) return 0;
+  if (status === "EXPIRED" || isLocked) return 0;
   return Math.max(0, b.onHandQty - b.blockedQty);
 }
 
@@ -32,26 +32,24 @@ export interface BatchLike {
   onHandQty: number;
   blockedQty: number;
   lockedByCheckId: number | null;
-  createdAt?: Date;
 }
 
 export function describeBatch(b: BatchLike, today: string, warnDays: number) {
   const exp = dateOnly(b.expDate);
-  const expiryStatus = expiryStatusOf(exp, today, warnDays);
+  const status = expiryStatusOf(exp, today, warnDays);
   const isLocked = b.lockedByCheckId !== null;
   return {
-    id: b.id,
+    batchId: b.id,
     lotCode: b.lotCode,
     mfgDate: b.mfgDate ? dateOnly(b.mfgDate) : null,
     expDate: exp,
-    daysToExpiry: daysBetween(today, exp),
-    expiryStatus,
+    daysLeft: daysBetween(today, exp), // âm nếu đã hết hạn
+    status,
     isLocked,
-    costPrice: b.costPrice,
+    costPrice: b.costPrice === undefined ? undefined : Number(b.costPrice),
     onHandQty: b.onHandQty,
     blockedQty: b.blockedQty,
-    sellableQty: sellableQtyOf(b, expiryStatus, isLocked),
-    createdAt: b.createdAt,
+    availableQty: availableQtyOf(b, status, isLocked),
   };
 }
 
@@ -59,7 +57,7 @@ export function describeBatch(b: BatchLike, today: string, warnDays: number) {
 export function summarizeBatches(batches: BatchLike[], today: string, warnDays: number) {
   let onHandQty = 0;
   let blockedQty = 0;
-  let sellableQty = 0;
+  let availableQty = 0;
   let expiredQty = 0;
   let nearExpiryQty = 0;
   let batchCount = 0;
@@ -67,10 +65,10 @@ export function summarizeBatches(batches: BatchLike[], today: string, warnDays: 
     const d = describeBatch(b, today, warnDays);
     onHandQty += b.onHandQty;
     blockedQty += b.blockedQty;
-    sellableQty += d.sellableQty;
+    availableQty += d.availableQty;
     if (b.onHandQty > 0) batchCount += 1;
-    if (d.expiryStatus === "EXPIRED") expiredQty += b.onHandQty;
-    if (d.expiryStatus === "NEAR_EXPIRY") nearExpiryQty += b.onHandQty;
+    if (d.status === "EXPIRED") expiredQty += b.onHandQty;
+    if (d.status === "NEAR_EXPIRY") nearExpiryQty += b.onHandQty;
   }
-  return { onHandQty, blockedQty, sellableQty, expiredQty, nearExpiryQty, batchCount };
+  return { onHandQty, blockedQty, availableQty, expiredQty, nearExpiryQty, batchCount };
 }

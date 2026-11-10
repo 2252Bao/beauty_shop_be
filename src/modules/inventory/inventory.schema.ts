@@ -1,20 +1,17 @@
 import { z } from "zod";
 import { dateString, pageFields } from "../../utils/zod";
 
-export const productIdParamSchema = z.object({
-  productId: z.coerce.number().int().positive("ID sản phẩm không hợp lệ"),
+export const skuParamSchema = z.object({
+  sku: z.string().trim().min(1, "SKU là bắt buộc").max(50).toUpperCase(),
 });
 
 export const batchIdParamSchema = z.object({
   batchId: z.coerce.number().int().positive("ID lô không hợp lệ"),
 });
 
-// UC05: tìm theo SKU, tên, mã vạch hoặc mã lô
+// UC-STK-02: tìm theo SKU, tên, mã vạch hoặc mã lô
 export const listStockQuerySchema = z.object({
   keyword: z.string().trim().optional(),
-  categoryId: z.coerce.number().int().positive().optional(),
-  brandId: z.coerce.number().int().positive().optional(),
-  status: z.enum(["ACTIVE", "DISCONTINUED"]).optional(),
   hasStock: z.enum(["true", "false"]).optional(),
   ...pageFields,
 });
@@ -30,11 +27,10 @@ export const movementsQuerySchema = z.object({
   ...pageFields,
 });
 
-// UC06
-export const expiryQuerySchema = z.object({
-  status: z.enum(["ALL", "NEAR_EXPIRY", "EXPIRED"]).default("ALL"),
-  productId: z.coerce.number().int().positive().optional(),
-  keyword: z.string().trim().optional(),
+// UC-STK-03: không gửi status = cả cận hạn lẫn hết hạn
+export const expiryAlertsQuerySchema = z.object({
+  status: z.enum(["NEAR_EXPIRY", "EXPIRED"]).optional(),
+  sku: z.string().trim().toUpperCase().optional(),
   expFrom: dateString("Hạn dùng từ").optional(),
   expTo: dateString("Hạn dùng đến").optional(),
   ...pageFields,
@@ -43,4 +39,4 @@ export const expiryQuerySchema = z.object({
 export type ListStockQuery = z.infer<typeof listStockQuerySchema>;
 export type BatchesQuery = z.infer<typeof batchesQuerySchema>;
 export type MovementsQuery = z.infer<typeof movementsQuerySchema>;
-export type ExpiryQuery = z.infer<typeof expiryQuerySchema>;
+export type ExpiryAlertsQuery = z.infer<typeof expiryAlertsQuerySchema>;
