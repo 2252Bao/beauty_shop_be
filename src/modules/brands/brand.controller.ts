@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from "express";
 import { BrandService } from "./brand.service";
 import {
+  brandCodeParamSchema,
   createBrandSchema,
-  idParamSchema,
   listBrandsQuerySchema,
   updateBrandSchema,
 } from "./brand.schema";
@@ -24,8 +24,8 @@ export class BrandController {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const brand = await brandService.getBrandById(id);
+      const { brandCode } = brandCodeParamSchema.parse(req.params);
+      const brand = await brandService.getBrandByCode(brandCode);
       return res.status(200).json({ success: true, message: "Lấy thông tin thương hiệu thành công", data: brand });
     } catch (error) {
       next(error);
@@ -44,9 +44,9 @@ export class BrandController {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
+      const { brandCode } = brandCodeParamSchema.parse(req.params);
       const data = updateBrandSchema.parse(req.body);
-      const brand = await brandService.updateBrand(id, data, ctxOf(req));
+      const brand = await brandService.updateBrand(brandCode, data, ctxOf(req));
       return res.status(200).json({ success: true, message: "Cập nhật thương hiệu thành công", data: brand });
     } catch (error) {
       next(error);
@@ -55,8 +55,8 @@ export class BrandController {
 
   async deactivate(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const brand = await brandService.deactivateBrand(id, ctxOf(req));
+      const { brandCode } = brandCodeParamSchema.parse(req.params);
+      const brand = await brandService.deactivateBrand(brandCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã ngừng sử dụng thương hiệu", data: brand });
     } catch (error) {
       next(error);
@@ -65,8 +65,8 @@ export class BrandController {
 
   async remove(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      await brandService.deleteBrand(id, ctxOf(req));
+      const { brandCode } = brandCodeParamSchema.parse(req.params);
+      await brandService.deleteBrand(brandCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Xóa thương hiệu thành công" });
     } catch (error) {
       next(error);
