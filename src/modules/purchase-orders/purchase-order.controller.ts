@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { PurchaseOrderService } from "./purchase-order.service";
-import { idParamSchema, listPurchaseOrdersQuerySchema, purchaseOrderBodySchema } from "./purchase-order.schema";
+import { listPurchaseOrdersQuerySchema, poCodeParamSchema, purchaseOrderBodySchema } from "./purchase-order.schema";
 
 const poService = new PurchaseOrderService();
 
@@ -19,44 +19,32 @@ export class PurchaseOrderController {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const po = await poService.getPurchaseOrderById(id);
+      const { poCode } = poCodeParamSchema.parse(req.params);
+      const po = await poService.getPurchaseOrderByCode(poCode);
       return res.status(200).json({ success: true, message: "Lấy thông tin phiếu nhập thành công", data: po });
     } catch (error) {
       next(error);
     }
   }
 
-  async createDraft(req: Request, res: Response, next: NextFunction) {
+  async create(req: Request, res: Response, next: NextFunction) {
     try {
       const body = purchaseOrderBodySchema.parse(req.body);
-      const po = await poService.createDraft(body, ctxOf(req));
-      return res.status(201).json({ success: true, message: "Lưu phiếu nhập nháp thành công", data: po });
+      const po = await poService.createPurchaseOrder(body, ctxOf(req));
+      const message = body.saveAsDraft ? "Lưu phiếu nhập nháp thành công" : "Nhập kho thành công";
+      return res.status(201).json({ success: true, message, data: po });
     } catch (error) {
       next(error);
     }
   }
 
-  async updateDraft(req: Request, res: Response, next: NextFunction) {
+  async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
+      const { poCode } = poCodeParamSchema.parse(req.params);
       const body = purchaseOrderBodySchema.parse(req.body);
-      const po = await poService.updateDraft(id, body, ctxOf(req));
-      return res.status(200).json({ success: true, message: "Cập nhật phiếu nhập nháp thành công", data: po });
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  async confirm(req: Request, res: Response, next: NextFunction) {
-    try {
-      const { id } = idParamSchema.parse(req.params);
-      const { po, alreadyConfirmed } = await poService.confirmPurchaseOrder(id, ctxOf(req));
-      return res.status(200).json({
-        success: true,
-        message: alreadyConfirmed ? "Phiếu nhập đã được ghi nhận trước đó, tồn kho không thay đổi" : "Nhập kho thành công",
-        data: po,
-      });
+      const po = await poService.updatePurchaseOrder(poCode, body, ctxOf(req));
+      const message = body.saveAsDraft ? "Cập nhật phiếu nhập nháp thành công" : "Nhập kho thành công";
+      return res.status(200).json({ success: true, message, data: po });
     } catch (error) {
       next(error);
     }
@@ -64,8 +52,8 @@ export class PurchaseOrderController {
 
   async cancel(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const po = await poService.cancelDraft(id, ctxOf(req));
+      const { poCode } = poCodeParamSchema.parse(req.params);
+      const po = await poService.cancelPurchaseOrder(poCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã hủy phiếu nhập nháp", data: po });
     } catch (error) {
       next(error);

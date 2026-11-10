@@ -7,29 +7,59 @@ import type { ListPurchaseOrdersQuery, PurchaseOrderBody, PurchaseOrderItemInput
 
 type Tx = Prisma.TransactionClient;
 
-const detailInclude = {
-  supplier: { select: { id: true, supplierCode: true, supplierName: true, status: true } },
-  creator: { select: { id: true, fullName: true, employeeCode: true } },
+const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
+
+const poInclude = {
+  supplier: { select: { supplierCode: true, supplierName: true } },
+  creator: { select: { fullName: true } },
   details: {
-    include: { product: { select: { id: true, sku: true, productName: true, unit: true } } },
+    include: { product: { select: { sku: true, productName: true, unit: true } } },
     orderBy: { id: "asc" },
   },
 } satisfies Prisma.PurchaseOrderInclude;
 
+type PoRow = Prisma.PurchaseOrderGetPayload<{ include: typeof poInclude }>;
+
+/** Dữ liệu trả ra theo contract (sku, costPrice, tiền là số). Status giữ nguyên giá trị DB: DRAFT | COMPLETED | CANCELLED. */
+const toDto = (po: PoRow) => ({
+  poCode: po.poCode,
+  status: po.status,
+  supplierCode: po.supplier.supplierCode,
+  supplierName: po.supplier.supplierName,
+  supplierInvoiceNo: po.supplierInvoiceNo,
+  note: po.note,
+  totalAmount: Number(po.totalAmount),
+  createdBy: po.creator.fullName,
+  createdAt: po.createdAt,
+  confirmedAt: po.confirmedAt,
+  items: po.details.map((d) => ({
+    sku: d.product.sku,
+    productName: d.product.productName,
+    unit: d.product.unit,
+    lotCode: d.lotCode,
+    mfgDate: d.mfgDate ? dateOnly(d.mfgDate) : null,
+    expDate: dateOnly(d.expDate),
+    quantity: d.quantity,
+    costPrice: Number(d.unitCost),
+    lineTotal: Number(d.lineTotal),
+    batchId: d.batchId,
+  })),
+});
+
 const isUniqueViolation = (e: unknown): boolean => (e as { code?: string } | null)?.code === "P2002";
 
-const lineData = (l: PurchaseOrderItemInput) => ({
-  productId: l.productId,
+const lineData = (l: PurchaseOrderItemInput, productId: number) => ({
+  productId,
   lotCode: l.lotCode,
   mfgDate: l.mfgDate ? parseDateOnly(l.mfgDate) : null,
   expDate: parseDateOnly(l.expDate),
   quantity: l.quantity,
-  unitCost: l.unitCost,
-  lineTotal: new Prisma.Decimal(l.unitCost).mul(l.quantity),
+  unitCost: l.costPrice,
+  lineTotal: new Prisma.Decimal(l.costPrice).mul(l.quantity),
 });
 
 const totalOf = (items: PurchaseOrderItemInput[]) =>
-  items.reduce((sum, l) => sum.add(new Prisma.Decimal(l.unitCost).mul(l.quantity)), new Prisma.Decimal(0));
+  items.reduce((sum, l) => sum.add(new Prisma.Decimal(l.costPrice).mul(l.quantity)), new Prisma.Decimal(0));
 
 export class PurchaseOrderService {
   // ───────────────────────── Truy vấn ─────────────────────────
@@ -38,7 +68,7 @@ export class PurchaseOrderService {
     const { page, pageSize } = query;
     const where: Prisma.PurchaseOrderWhereInput = {
       ...(query.status ? { status: query.status } : {}),
-      ...(query.supplierId ? { supplierId: query.supplierId } : {}),
+      ...(query.supplierCode ? { supplier: { supplierCode: query.supplierCode } } : {}),
       ...(query.from || query.to
         ? {
             createdAt: {
@@ -58,64 +88,88 @@ export class PurchaseOrderService {
         : {}),
     };
 
-    const [items, totalItems] = await Promise.all([
+    const [rows, totalItems] = await Promise.all([
       prisma.purchaseOrder.findMany({
         where,
         skip: (page - 1) * pageSize,
         take: pageSize,
         orderBy: { id: "desc" },
         include: {
-          supplier: { select: { id: true, supplierCode: true, supplierName: true } },
-          creator: { select: { id: true, fullName: true, employeeCode: true } },
+          supplier: { select: { supplierCode: true, supplierName: true } },
+          creator: { select: { fullName: true } },
           _count: { select: { details: true } },
         },
       }),
       prisma.purchaseOrder.count({ where }),
     ]);
+
+    const items = rows.map((r) => ({
+      poCode: r.poCode,
+      status: r.status,
+      supplierCode: r.supplier.supplierCode,
+      supplierName: r.supplier.supplierName,
+      supplierInvoiceNo: r.supplierInvoiceNo,
+      totalAmount: Number(r.totalAmount),
+      itemCount: r._count.details,
+      createdBy: r.creator.fullName,
+      createdAt: r.createdAt,
+      confirmedAt: r.confirmedAt,
+    }));
     return { items, page, pageSize, totalItems };
   }
 
-  async getPurchaseOrderById(id: number, db: Tx = prisma) {
-    const row = await db.purchaseOrder.findUnique({ where: { id }, include: detailInclude });
-    if (!row) throw new AppError(404, "PO_NOT_FOUND", "Không tìm thấy phiếu nhập");
-    return row;
+  private async loadDto(db: Tx, id: number) {
+    return toDto(await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: poInclude }));
+  }
+
+  async getPurchaseOrderByCode(poCode: string) {
+    const row = await prisma.purchaseOrder.findUnique({ where: { poCode }, include: poInclude });
+    if (!row) throw new AppError(404, "STK_RECEIPT_NOT_FOUND", "Không tìm thấy phiếu nhập");
+    return toDto(row);
   }
 
   // ───────────────────────── Kiểm tra dữ liệu ─────────────────────────
 
-  /** Nhà cung cấp và sản phẩm phải tồn tại; NCC phải ACTIVE (DATABASE.md). */
-  private async assertRefs(db: Tx, body: PurchaseOrderBody) {
-    const supplier = await db.supplier.findUnique({ where: { id: body.supplierId } });
-    if (!supplier) throw new AppError(400, "PO_SUPPLIER_NOT_FOUND", "Nhà cung cấp không tồn tại", "supplierId");
+  /** NCC phải tồn tại và ACTIVE; mọi SKU phải tồn tại. Trả về id nội bộ để ghi DB. */
+  private async resolveRefs(db: Tx, body: PurchaseOrderBody) {
+    const supplier = await db.supplier.findUnique({ where: { supplierCode: body.supplierCode } });
+    if (!supplier) throw new AppError(422, "STK_SUPPLIER_INVALID", "Nhà cung cấp không tồn tại", "supplierCode");
     if (supplier.status !== "ACTIVE") {
-      throw new AppError(400, "PO_SUPPLIER_INACTIVE", "Nhà cung cấp đã ngừng hợp tác, không thể lập phiếu nhập", "supplierId");
+      throw new AppError(422, "STK_SUPPLIER_INVALID", "Nhà cung cấp đã ngừng hợp tác, không thể lập phiếu nhập", "supplierCode");
     }
 
-    const ids = Array.from(new Set(body.items.map((i) => i.productId)));
-    const found = await db.product.findMany({ where: { id: { in: ids } }, select: { id: true } });
-    const foundIds = new Set(found.map((p) => p.id));
+    const skus = Array.from(new Set(body.items.map((i) => i.sku)));
+    const products = await db.product.findMany({ where: { sku: { in: skus } }, select: { id: true, sku: true } });
+    const idBySku = new Map(products.map((p) => [p.sku, p.id]));
+
     body.items.forEach((item, idx) => {
-      if (!foundIds.has(item.productId)) {
-        throw new AppError(400, "PO_PRODUCT_NOT_FOUND", `Dòng ${idx + 1}: sản phẩm không tồn tại`, `items.${idx}.productId`);
+      if (!idBySku.has(item.sku)) {
+        throw new AppError(422, "STK_PRODUCT_INVALID", `Dòng ${idx + 1}: SKU không tồn tại`, `items.${idx}.sku`);
       }
       if (item.mfgDate && item.mfgDate >= item.expDate) {
-        throw new AppError(400, "PO_MFG_INVALID", `Dòng ${idx + 1}: ngày sản xuất phải trước hạn dùng`, `items.${idx}.mfgDate`);
+        throw new AppError(422, "STK_EXPIRY_INVALID", `Dòng ${idx + 1}: ngày sản xuất phải trước hạn dùng`, `items.${idx}.mfgDate`);
       }
     });
+    return { supplierId: supplier.id, idBySku };
   }
 
-  // ───────────────────────── Phiếu nháp (UC04 - 4a) ─────────────────────────
+  // ───────────────────────── Tạo / sửa phiếu ─────────────────────────
 
-  /** PN + yyyymmdd + - + số thứ tự trong ngày, ví dụ PN20260928-01. */
+  /** PO + yyyymm + số thứ tự trong tháng, ví dụ PO20261001 (theo ví dụ của contract). */
   private async nextPoCode(tx: Tx) {
-    const prefix = `PN${todayVN().replace(/-/g, "")}-`;
+    const prefix = `PO${todayVN().slice(0, 7).replace("-", "")}`;
     const existing = await tx.purchaseOrder.findMany({ where: { poCode: { startsWith: prefix } }, select: { poCode: true } });
     const max = existing.reduce((m, r) => Math.max(m, parseInt(r.poCode.slice(prefix.length), 10) || 0), 0);
     return `${prefix}${String(max + 1).padStart(2, "0")}`;
   }
 
-  async createDraft(body: PurchaseOrderBody, ctx: AuditContext) {
-    await this.assertRefs(prisma, body);
+  /**
+   * UC-STK-01. saveAsDraft = true: lưu nháp, KHÔNG đụng tồn kho.
+   * saveAsDraft = false: tạo phiếu và ghi nhận nhập kho trong CÙNG một transaction.
+   * Lỗi ở bất kỳ dòng nào thì hoàn tác tất cả, kể cả việc tạo phiếu: không để lại phiếu nháp rác.
+   */
+  async createPurchaseOrder(body: PurchaseOrderBody, ctx: AuditContext) {
+    const { supplierId, idBySku } = await this.resolveRefs(prisma, body);
 
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -123,152 +177,150 @@ export class PurchaseOrderService {
           const po = await tx.purchaseOrder.create({
             data: {
               poCode: await this.nextPoCode(tx),
-              supplierId: body.supplierId,
+              supplierId,
               supplierInvoiceNo: body.supplierInvoiceNo ?? null,
               note: body.note ?? null,
               totalAmount: totalOf(body.items),
               status: "DRAFT",
               createdBy: ctx.userId,
-              details: { create: body.items.map(lineData) },
+              details: { create: body.items.map((i) => lineData(i, idBySku.get(i.sku)!)) },
             },
-            include: detailInclude,
           });
           await writeAudit(tx, ctx, {
             action: "CREATE_PURCHASE_ORDER",
             module: "INVENTORY",
             entityType: "PURCHASE_ORDER",
             entityId: po.id,
-            details: { poCode: po.poCode, supplierId: po.supplierId, lines: body.items.length },
+            details: { poCode: po.poCode, supplierId, lines: body.items.length, saveAsDraft: body.saveAsDraft },
           });
-          return po;
-        });
+          if (!body.saveAsDraft) await this.receiveInTx(tx, po.id, ctx);
+          return this.loadDto(tx, po.id);
+        }, TX_OPTIONS);
       } catch (error) {
         if (isUniqueViolation(error)) continue; // trùng mã phiếu do tạo đồng thời → sinh lại
         throw error;
       }
     }
-    throw new AppError(409, "PO_CODE_CONFLICT", "Không tạo được mã phiếu nhập, vui lòng thử lại");
+    throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Không tạo được mã phiếu nhập, vui lòng thử lại");
   }
 
-  /** Thay toàn bộ nội dung phiếu nháp. Phiếu đã ghi nhận/hủy thì không sửa (DATABASE.md ràng buộc 4). */
-  async updateDraft(id: number, body: PurchaseOrderBody, ctx: AuditContext) {
-    await this.getPurchaseOrderById(id);
-    await this.assertRefs(prisma, body);
+  /** Thay toàn bộ nội dung phiếu nháp; saveAsDraft = false thì ghi nhận nhập kho luôn. */
+  async updatePurchaseOrder(poCode: string, body: PurchaseOrderBody, ctx: AuditContext) {
+    const po = await prisma.purchaseOrder.findUnique({ where: { poCode } });
+    if (!po) throw new AppError(404, "STK_RECEIPT_NOT_FOUND", "Không tìm thấy phiếu nhập");
+    if (po.status === "COMPLETED") {
+      throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Phiếu nhập đã được ghi nhận, không tăng tồn kho lần nữa");
+    }
+    if (po.status === "CANCELLED") throw new AppError(409, "STK_RECEIPT_CANCELLED", "Phiếu nhập đã bị hủy");
+
+    const { supplierId, idBySku } = await this.resolveRefs(prisma, body);
 
     return prisma.$transaction(async (tx) => {
+      // Chỉ phiếu còn là DRAFT mới sửa được; request song song sẽ bị chặn ở đây.
       const r = await tx.purchaseOrder.updateMany({
-        where: { id, status: "DRAFT" },
+        where: { id: po.id, status: "DRAFT" },
         data: {
-          supplierId: body.supplierId,
+          supplierId,
           supplierInvoiceNo: body.supplierInvoiceNo ?? null,
           note: body.note ?? null,
           totalAmount: totalOf(body.items),
         },
       });
-      if (r.count === 0) throw new AppError(409, "PO_NOT_EDITABLE", "Chỉ sửa được phiếu nhập đang ở trạng thái nháp");
-
-      await tx.purchaseOrderDetail.deleteMany({ where: { poId: id } });
-      await tx.purchaseOrderDetail.createMany({ data: body.items.map((l) => ({ poId: id, ...lineData(l) })) });
+      if (r.count === 0) {
+        throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Phiếu nhập đã được ghi nhận, không tăng tồn kho lần nữa");
+      }
+      await tx.purchaseOrderDetail.deleteMany({ where: { poId: po.id } });
+      await tx.purchaseOrderDetail.createMany({
+        data: body.items.map((i) => ({ poId: po.id, ...lineData(i, idBySku.get(i.sku)!) })),
+      });
       await writeAudit(tx, ctx, {
         action: "UPDATE_PURCHASE_ORDER",
         module: "INVENTORY",
         entityType: "PURCHASE_ORDER",
-        entityId: id,
-        details: { lines: body.items.length },
+        entityId: po.id,
+        details: { poCode, lines: body.items.length, saveAsDraft: body.saveAsDraft },
       });
-      return this.getPurchaseOrderById(id, tx);
-    });
+      if (!body.saveAsDraft) await this.receiveInTx(tx, po.id, ctx);
+      return this.loadDto(tx, po.id);
+    }, TX_OPTIONS);
   }
 
-  async cancelDraft(id: number, ctx: AuditContext) {
-    const po = await this.getPurchaseOrderById(id);
-    if (po.status === "CANCELLED") return po;
+  async cancelPurchaseOrder(poCode: string, ctx: AuditContext) {
+    const po = await prisma.purchaseOrder.findUnique({ where: { poCode } });
+    if (!po) throw new AppError(404, "STK_RECEIPT_NOT_FOUND", "Không tìm thấy phiếu nhập");
+    if (po.status === "CANCELLED") return this.getPurchaseOrderByCode(poCode);
     if (po.status === "COMPLETED") {
-      throw new AppError(409, "PO_NOT_CANCELLABLE", "Phiếu nhập đã ghi nhận, không thể hủy");
+      throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Phiếu nhập đã được ghi nhận, không thể hủy");
     }
     return prisma.$transaction(async (tx) => {
-      const r = await tx.purchaseOrder.updateMany({ where: { id, status: "DRAFT" }, data: { status: "CANCELLED" } });
-      if (r.count === 0) throw new AppError(409, "PO_NOT_CANCELLABLE", "Phiếu nhập đã ghi nhận, không thể hủy");
+      const r = await tx.purchaseOrder.updateMany({ where: { id: po.id, status: "DRAFT" }, data: { status: "CANCELLED" } });
+      if (r.count === 0) {
+        throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Phiếu nhập đã được ghi nhận, không thể hủy");
+      }
       await writeAudit(tx, ctx, {
         action: "CANCEL_PURCHASE_ORDER",
         module: "INVENTORY",
         entityType: "PURCHASE_ORDER",
-        entityId: id,
-        details: { poCode: po.poCode },
+        entityId: po.id,
+        details: { poCode },
       });
-      return this.getPurchaseOrderById(id, tx);
+      return this.loadDto(tx, po.id);
     });
   }
 
-  // ───────────────────────── Xác nhận nhập kho (UC04 - bước 5–7) ─────────────────────────
+  // ───────────────────────── Ghi nhận nhập kho (UC04 - bước 5–7) ─────────────────────────
 
   /**
-   * Chuyển DRAFT → COMPLETED, tạo/gộp lô, tăng tồn, ghi thẻ kho. Tất cả trong MỘT transaction (6b):
-   * lỗi ở bất kỳ dòng nào thì hoàn tác toàn bộ, chứng từ và tồn kho không bao giờ lệch nhau.
-   * Gọi lại với phiếu đã ghi nhận thì trả phiếu hiện tại, không tăng tồn lần nữa (6a).
+   * Chuyển DRAFT → COMPLETED, tạo/gộp lô, tăng tồn, ghi thẻ kho. Phải gọi BÊN TRONG transaction.
+   * Phiếu đã ghi nhận thì ném STK_RECEIPT_ALREADY_RECORDED, tồn kho không tăng lần hai (UC04 - 6a).
    */
-  async confirmPurchaseOrder(id: number, ctx: AuditContext) {
-    await this.getPurchaseOrderById(id); // 404 nếu không có
-
-    const outcome = await prisma.$transaction(
-      async (tx) => {
-        // Chiếm phiếu: chỉ MỘT request chuyển được DRAFT → COMPLETED, request song song sẽ không nhập lần hai.
-        const claimed = await tx.purchaseOrder.updateMany({
-          where: { id, status: "DRAFT" },
-          data: { status: "COMPLETED", confirmedAt: new Date() },
-        });
-        if (claimed.count === 0) return "NOT_DRAFT" as const;
-
-        const po = await tx.purchaseOrder.findUniqueOrThrow({
-          where: { id },
-          include: { details: { orderBy: { id: "asc" } }, supplier: true },
-        });
-        const today = todayVN();
-
-        if (po.supplier.status !== "ACTIVE") {
-          throw new AppError(409, "PO_SUPPLIER_INACTIVE", "Nhà cung cấp đã ngừng hợp tác, không thể nhập kho", "supplierId");
-        }
-
-        const products = await tx.product.findMany({
-          where: { id: { in: Array.from(new Set(po.details.map((d) => d.productId))) } },
-          select: { id: true, status: true, sku: true },
-        });
-        const productById = new Map(products.map((p) => [p.id, p]));
-
-        for (let idx = 0; idx < po.details.length; idx++) {
-          const line = po.details[idx];
-          const field = (name: string) => `items.${idx}.${name}`;
-          const product = productById.get(line.productId);
-          if (!product || product.status !== "ACTIVE") {
-            throw new AppError(400, "PO_PRODUCT_NOT_ALLOWED", `Dòng ${idx + 1}: sản phẩm đã ngừng kinh doanh, không được nhập`, field("productId"));
-          }
-          const exp = dateOnly(line.expDate);
-          if (exp <= today) {
-            throw new AppError(400, "PO_EXP_EXPIRED", `Dòng ${idx + 1}: hạn dùng phải sau ngày nhập, hệ thống không nhận hàng đã hết hạn`, field("expDate"));
-          }
-          if (line.mfgDate && dateOnly(line.mfgDate) > today) {
-            throw new AppError(400, "PO_MFG_INVALID", `Dòng ${idx + 1}: ngày sản xuất không được ở tương lai`, field("mfgDate"));
-          }
-          await this.receiveLine(tx, po, line, idx, ctx);
-        }
-
-        await writeAudit(tx, ctx, {
-          action: "CONFIRM_PURCHASE_ORDER",
-          module: "INVENTORY",
-          entityType: "PURCHASE_ORDER",
-          entityId: id,
-          details: { poCode: po.poCode, supplierId: po.supplierId, lines: po.details.length, totalAmount: po.totalAmount },
-        });
-        return "CONFIRMED" as const;
-      },
-      { timeout: 30_000, maxWait: 10_000 },
-    );
-
-    const po = await this.getPurchaseOrderById(id);
-    if (outcome === "NOT_DRAFT" && po.status === "CANCELLED") {
-      throw new AppError(409, "PO_CANCELLED", "Phiếu nhập đã bị hủy, không thể xác nhận");
+  private async receiveInTx(tx: Tx, poId: number, ctx: AuditContext) {
+    // Chiếm phiếu: chỉ MỘT request chuyển được DRAFT → COMPLETED, request song song sẽ không nhập lần hai.
+    const claimed = await tx.purchaseOrder.updateMany({
+      where: { id: poId, status: "DRAFT" },
+      data: { status: "COMPLETED", confirmedAt: new Date() },
+    });
+    if (claimed.count === 0) {
+      throw new AppError(409, "STK_RECEIPT_ALREADY_RECORDED", "Phiếu nhập đã được ghi nhận, không tăng tồn kho lần nữa");
     }
-    return { po, alreadyConfirmed: outcome === "NOT_DRAFT" };
+
+    const po = await tx.purchaseOrder.findUniqueOrThrow({
+      where: { id: poId },
+      include: { details: { orderBy: { id: "asc" } }, supplier: true },
+    });
+    if (po.supplier.status !== "ACTIVE") {
+      throw new AppError(422, "STK_SUPPLIER_INVALID", "Nhà cung cấp đã ngừng hợp tác, không thể nhập kho", "supplierCode");
+    }
+
+    const products = await tx.product.findMany({
+      where: { id: { in: Array.from(new Set(po.details.map((d) => d.productId))) } },
+      select: { id: true, status: true },
+    });
+    const productById = new Map(products.map((p) => [p.id, p]));
+    const today = todayVN();
+
+    for (let idx = 0; idx < po.details.length; idx++) {
+      const line = po.details[idx];
+      const product = productById.get(line.productId);
+      if (!product || product.status !== "ACTIVE") {
+        throw new AppError(422, "STK_PRODUCT_INVALID", `Dòng ${idx + 1}: sản phẩm đã ngừng kinh doanh, không được nhập`, `items.${idx}.sku`);
+      }
+      if (dateOnly(line.expDate) <= today) {
+        throw new AppError(422, "STK_EXPIRY_INVALID", `Dòng ${idx + 1}: hạn dùng phải sau ngày nhập, hệ thống không nhận hàng đã hết hạn`, `items.${idx}.expDate`);
+      }
+      if (line.mfgDate && dateOnly(line.mfgDate) > today) {
+        throw new AppError(422, "STK_EXPIRY_INVALID", `Dòng ${idx + 1}: ngày sản xuất không được ở tương lai`, `items.${idx}.mfgDate`);
+      }
+      await this.receiveLine(tx, po, line, idx, ctx);
+    }
+
+    await writeAudit(tx, ctx, {
+      action: "RECEIVE_PURCHASE_ORDER",
+      module: "INVENTORY",
+      entityType: "PURCHASE_ORDER",
+      entityId: poId,
+      details: { poCode: po.poCode, supplierId: po.supplierId, lines: po.details.length, totalAmount: po.totalAmount },
+    });
   }
 
   /** Nhập một dòng: tìm/tạo lô, tăng tồn, tính giá vốn bình quân, ghi thẻ kho, gắn batchId vào dòng phiếu. */
@@ -280,7 +332,7 @@ export class PurchaseOrderService {
     ctx: AuditContext,
   ) {
     // Khóa dòng lô (nếu đã có) để hai phiếu cùng nhập một lô không ghi đè nhau.
-    await tx.$queryRaw`SELECT batch_id FROM "BATCHES" WHERE product_id = ${line.productId} AND lot_code = ${line.lotCode} FOR UPDATE`;
+    await tx.$queryRaw`SELECT 1 FROM "BATCHES" WHERE product_id = ${line.productId} AND lot_code = ${line.lotCode} FOR UPDATE`;
     const existing = await tx.batch.findUnique({
       where: { productId_lotCode: { productId: line.productId, lotCode: line.lotCode } },
     });
@@ -291,13 +343,13 @@ export class PurchaseOrderService {
     if (existing) {
       // 5d: lô đang bị khóa để kiểm kho
       if (existing.lockedByCheckId !== null) {
-        throw new AppError(409, "PO_BATCH_LOCKED", `Dòng ${idx + 1}: lô ${line.lotCode} đang bị khóa để kiểm kho, vui lòng nhập sau khi kết thúc khóa`, `items.${idx}.lotCode`);
+        throw new AppError(409, "STK_BATCH_LOCKED", `Dòng ${idx + 1}: lô ${line.lotCode} đang bị khóa để kiểm kho, vui lòng nhập sau khi kết thúc khóa`, `items.${idx}.lotCode`);
       }
       // 5c: cùng SKU + mã lô nhưng khác hạn dùng → không tự gộp
       const oldExp = dateOnly(existing.expDate);
       const newExp = dateOnly(line.expDate);
       if (oldExp !== newExp) {
-        throw new AppError(409, "PO_LOT_EXP_MISMATCH", `Dòng ${idx + 1}: lô ${line.lotCode} đã có hạn dùng ${oldExp}, khác với ${newExp} trên phiếu. Vui lòng kiểm tra lại, hệ thống không tự gộp lô`, `items.${idx}.expDate`);
+        throw new AppError(409, "STK_BATCH_INFO_MISMATCH", `Dòng ${idx + 1}: lô ${line.lotCode} đã có hạn dùng ${oldExp}, khác với ${newExp} trên phiếu. Vui lòng kiểm tra lại, hệ thống không tự gộp lô`, `items.${idx}.expDate`);
       }
 
       // Giá vốn bình quân gia quyền (DATABASE.md): (tồn × giá cũ + nhập × giá mới) / tổng
@@ -335,7 +387,7 @@ export class PurchaseOrderService {
         balanceAfter = created.onHandQty;
       } catch (error) {
         if (isUniqueViolation(error)) {
-          throw new AppError(409, "PO_LOT_CONFLICT", `Dòng ${idx + 1}: lô ${line.lotCode} vừa được tạo bởi thao tác khác, vui lòng thử lại`, `items.${idx}.lotCode`);
+          throw new AppError(409, "STK_BATCH_CONFLICT", `Dòng ${idx + 1}: lô ${line.lotCode} vừa được tạo bởi thao tác khác, vui lòng thử lại`, `items.${idx}.lotCode`);
         }
         throw error;
       }
