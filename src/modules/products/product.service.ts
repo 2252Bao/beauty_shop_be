@@ -5,17 +5,45 @@ import { writeAudit, type AuditContext } from "../../utils/audit";
 import type { CreateProductInput, ListProductsQuery, UpdateProductInput } from "./product.schema";
 
 const include = {
-  category: { select: { id: true, categoryCode: true, categoryName: true } },
-  brand: { select: { id: true, brandCode: true, brandName: true } },
+  category: { select: { categoryCode: true, categoryName: true } },
+  brand: { select: { brandCode: true, brandName: true } },
 } satisfies Prisma.ProductInclude;
+
+type ProductRow = Prisma.ProductGetPayload<{ include: typeof include }>;
+
+/**
+ * Dữ liệu trả ra theo contract: định danh bằng sku / categoryCode / brandCode, không lộ id nội bộ.
+ * Tiền và thuế là Decimal trong DB nhưng contract quy định kiểu SỐ nên đổi sang number.
+ */
+const toDto = (p: ProductRow) => ({
+  sku: p.sku,
+  barcode: p.barcode,
+  productName: p.productName,
+  categoryCode: p.category.categoryCode,
+  categoryName: p.category.categoryName,
+  brandCode: p.brand.brandCode,
+  brandName: p.brand.brandName,
+  unit: p.unit,
+  volume: p.volume,
+  skinType: p.skinType,
+  retailPrice: Number(p.retailPrice),
+  taxRate: Number(p.taxRate),
+  minStockAlert: p.minStockAlert,
+  description: p.description,
+  imageUrl: p.imageUrl,
+  isSellable: p.isSellable,
+  status: p.status,
+  createdAt: p.createdAt,
+  updatedAt: p.updatedAt,
+});
 
 export class ProductService {
   async getProducts(query: ListProductsQuery) {
     const { page, pageSize } = query;
     const where: Prisma.ProductWhereInput = {
       ...(query.status ? { status: query.status } : {}),
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-      ...(query.brandId ? { brandId: query.brandId } : {}),
+      ...(query.categoryCode ? { category: { categoryCode: query.categoryCode } } : {}),
+      ...(query.brandCode ? { brand: { brandCode: query.brandCode } } : {}),
       ...(query.keyword
         ? {
             OR: [
@@ -27,7 +55,7 @@ export class ProductService {
         : {}),
     };
 
-    const [items, totalItems] = await Promise.all([
+    const [rows, totalItems] = await Promise.all([
       prisma.product.findMany({
         where,
         include,
@@ -38,38 +66,42 @@ export class ProductService {
       prisma.product.count({ where }),
     ]);
 
-    return { items, page, pageSize, totalItems };
+    return { items: rows.map(toDto), page, pageSize, totalItems };
   }
 
-  async getProductById(id: number) {
-    const row = await prisma.product.findUnique({ where: { id }, include });
-    if (!row) throw new AppError(404, "PRD_NOT_FOUND", "Không tìm thấy sản phẩm");
+  private async findOrThrow(sku: string) {
+    const row = await prisma.product.findUnique({ where: { sku }, include });
+    if (!row) throw new AppError(404, "PROD_NOT_FOUND", "Không tìm thấy sản phẩm");
     return row;
   }
 
-  /** Danh mục/thương hiệu phải tồn tại và đang ACTIVE mới gán được cho sản phẩm. */
-  private async assertRefsUsable(refs: { categoryId?: number; brandId?: number }) {
-    if (refs.categoryId !== undefined) {
-      const c = await prisma.category.findUnique({ where: { id: refs.categoryId } });
-      if (!c) throw new AppError(400, "PRD_CATEGORY_NOT_FOUND", "Danh mục không tồn tại", "categoryId");
-      if (c.status !== "ACTIVE") throw new AppError(400, "PRD_CATEGORY_INACTIVE", "Danh mục đã ngừng sử dụng", "categoryId");
-    }
-    if (refs.brandId !== undefined) {
-      const b = await prisma.brand.findUnique({ where: { id: refs.brandId } });
-      if (!b) throw new AppError(400, "PRD_BRAND_NOT_FOUND", "Thương hiệu không tồn tại", "brandId");
-      if (b.status !== "ACTIVE") throw new AppError(400, "PRD_BRAND_INACTIVE", "Thương hiệu đã ngừng sử dụng", "brandId");
-    }
+  async getProductBySku(sku: string) {
+    return toDto(await this.findOrThrow(sku));
   }
 
-  private async assertUnique(data: { sku?: string; barcode?: string | null }, exceptId?: number) {
-    if (data.sku) {
-      const dup = await prisma.product.findUnique({ where: { sku: data.sku } });
-      if (dup && dup.id !== exceptId) throw new AppError(409, "PRD_SKU_DUPLICATED", "SKU đã tồn tại", "sku");
-    }
-    if (data.barcode) {
-      const dup = await prisma.product.findUnique({ where: { barcode: data.barcode } });
-      if (dup && dup.id !== exceptId) throw new AppError(409, "PRD_BARCODE_DUPLICATED", "Mã vạch đã tồn tại", "barcode");
-    }
+  /** Danh mục phải tồn tại và đang ACTIVE mới gán được cho sản phẩm. Trả về id nội bộ. */
+  private async resolveCategoryId(categoryCode: string) {
+    const c = await prisma.category.findUnique({ where: { categoryCode } });
+    if (!c) throw new AppError(422, "PROD_CATEGORY_INVALID", "Danh mục không tồn tại", "categoryCode");
+    if (c.status !== "ACTIVE") throw new AppError(422, "PROD_CATEGORY_INVALID", "Danh mục đã ngừng sử dụng", "categoryCode");
+    return c.id;
+  }
+
+  private async resolveBrandId(brandCode: string) {
+    const b = await prisma.brand.findUnique({ where: { brandCode } });
+    if (!b) throw new AppError(422, "PROD_BRAND_INVALID", "Thương hiệu không tồn tại", "brandCode");
+    if (b.status !== "ACTIVE") throw new AppError(422, "PROD_BRAND_INVALID", "Thương hiệu đã ngừng sử dụng", "brandCode");
+    return b.id;
+  }
+
+  private async assertSkuFree(sku: string) {
+    const dup = await prisma.product.findUnique({ where: { sku } });
+    if (dup) throw new AppError(409, "PROD_SKU_DUPLICATED", "SKU đã tồn tại", "sku");
+  }
+
+  private async assertBarcodeFree(barcode: string, exceptId?: number) {
+    const dup = await prisma.product.findUnique({ where: { barcode } });
+    if (dup && dup.id !== exceptId) throw new AppError(409, "PROD_BARCODE_DUPLICATED", "Mã vạch đã tồn tại", "barcode");
   }
 
   /** Đã phát sinh lô, phiếu nhập hoặc hóa đơn thì không được đổi đơn vị tính (UC01 - 5b). */
@@ -82,63 +114,82 @@ export class ProductService {
     return batches + poLines + orderLines > 0;
   }
 
-  async createProduct(data: CreateProductInput, ctx: AuditContext) {
-    await this.assertRefsUsable({ categoryId: data.categoryId, brandId: data.brandId });
-    await this.assertUnique(data);
+  async createProduct(input: CreateProductInput, ctx: AuditContext) {
+    const { categoryCode, brandCode, ...rest } = input;
+    const categoryId = await this.resolveCategoryId(categoryCode);
+    const brandId = await this.resolveBrandId(brandCode);
+    await this.assertSkuFree(rest.sku);
+    if (rest.barcode) await this.assertBarcodeFree(rest.barcode);
+
     return prisma.$transaction(async (tx) => {
-      const row = await tx.product.create({ data: data as any, include });
+      const row = await tx.product.create({ data: { ...rest, categoryId, brandId }, include });
       await writeAudit(tx, ctx, {
         action: "CREATE_PRODUCT",
         module: "PRODUCT",
         entityType: "PRODUCT",
         entityId: row.id,
-        details: { after: data },
+        details: { after: input },
       });
-      return row;
+      return toDto(row);
     });
   }
 
-  async updateProduct(id: number, input: UpdateProductInput, ctx: AuditContext) {
-    const before = await this.getProductById(id);
-    const beforeRec = before as unknown as Record<string, unknown>;
+  async updateProduct(sku: string, input: UpdateProductInput, ctx: AuditContext) {
+    const before = await this.findOrThrow(sku);
 
-    // Chỉ giữ trường thực sự đổi (so sánh dạng chuỗi để Decimal == number).
-    const changed = Object.entries(input).filter(([k, v]) => String(beforeRec[k] ?? null) !== String(v ?? null));
-    if (changed.length === 0) return before;
-    const data = Object.fromEntries(changed) as UpdateProductInput;
+    // Giá trị hiện tại theo "ngôn ngữ" của API (categoryCode / brandCode thay vì id)
+    const current: Record<string, unknown> = {
+      ...before,
+      categoryCode: before.category.categoryCode,
+      brandCode: before.brand.brandCode,
+    };
+    // Chỉ giữ trường thực sự đổi (so sánh dạng chuỗi để Decimal == number)
+    const changed = Object.entries(input).filter(([k, v]) => String(current[k] ?? null) !== String(v ?? null));
+    if (changed.length === 0) return toDto(before);
 
-    if (data.unit !== undefined && (await this.hasTransactions(id))) {
-      throw new AppError(409, "PRD_UNIT_LOCKED", "Sản phẩm đã phát sinh giao dịch, không thể đổi đơn vị tính", "unit");
+    const { categoryCode, brandCode, ...rest } = Object.fromEntries(changed) as UpdateProductInput;
+
+    if (rest.unit !== undefined && (await this.hasTransactions(before.id))) {
+      throw new AppError(409, "PROD_UNIT_LOCKED", "Sản phẩm đã phát sinh giao dịch, không thể đổi đơn vị tính", "unit");
     }
-    await this.assertRefsUsable({ categoryId: data.categoryId, brandId: data.brandId });
-    await this.assertUnique(data, id);
+    const categoryId = categoryCode !== undefined ? await this.resolveCategoryId(categoryCode) : undefined;
+    const brandId = brandCode !== undefined ? await this.resolveBrandId(brandCode) : undefined;
+    if (rest.barcode) await this.assertBarcodeFree(rest.barcode, before.id);
 
     return prisma.$transaction(async (tx) => {
-      const row = await tx.product.update({ where: { id }, data, include });
+      const row = await tx.product.update({
+        where: { id: before.id },
+        data: {
+          ...rest,
+          ...(categoryId !== undefined ? { categoryId } : {}),
+          ...(brandId !== undefined ? { brandId } : {}),
+        },
+        include,
+      });
       await writeAudit(tx, ctx, {
         action: "UPDATE_PRODUCT",
         module: "PRODUCT",
         entityType: "PRODUCT",
-        entityId: id,
-        details: Object.fromEntries(changed.map(([k, v]) => [k, { from: beforeRec[k] ?? null, to: v }])),
+        entityId: before.id,
+        details: Object.fromEntries(changed.map(([k, v]) => [k, { from: current[k] ?? null, to: v }])),
       });
-      return row;
+      return toDto(row);
     });
   }
 
   /** Ngừng kinh doanh / kinh doanh lại. Không xóa dữ liệu; tồn còn lại xử lý qua nghiệp vụ kho. */
-  async setStatus(id: number, status: "ACTIVE" | "DISCONTINUED", ctx: AuditContext) {
-    const before = await this.getProductById(id);
-    if (before.status === status) return before;
+  async setStatus(sku: string, status: "ACTIVE" | "DISCONTINUED", ctx: AuditContext) {
+    const before = await this.findOrThrow(sku);
+    if (before.status === status) return toDto(before);
     return prisma.$transaction(async (tx) => {
-      const row = await tx.product.update({ where: { id }, data: { status }, include });
+      const row = await tx.product.update({ where: { id: before.id }, data: { status }, include });
       await writeAudit(tx, ctx, {
         action: status === "ACTIVE" ? "REACTIVATE_PRODUCT" : "DISCONTINUE_PRODUCT",
         module: "PRODUCT",
         entityType: "PRODUCT",
-        entityId: id,
+        entityId: before.id,
       });
-      return row;
+      return toDto(row);
     });
   }
 }

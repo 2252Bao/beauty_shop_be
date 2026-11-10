@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ProductService } from "./product.service";
-import { createProductSchema, idParamSchema, listProductsQuerySchema, updateProductSchema } from "./product.schema";
+import { createProductSchema, listProductsQuerySchema, skuParamSchema, updateProductSchema } from "./product.schema";
 
 const productService = new ProductService();
 
@@ -19,8 +19,8 @@ export class ProductController {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const product = await productService.getProductById(id);
+      const { sku } = skuParamSchema.parse(req.params);
+      const product = await productService.getProductBySku(sku);
       return res.status(200).json({ success: true, message: "Lấy thông tin sản phẩm thành công", data: product });
     } catch (error) {
       next(error);
@@ -39,9 +39,9 @@ export class ProductController {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
+      const { sku } = skuParamSchema.parse(req.params);
       const data = updateProductSchema.parse(req.body);
-      const product = await productService.updateProduct(id, data, ctxOf(req));
+      const product = await productService.updateProduct(sku, data, ctxOf(req));
       return res.status(200).json({ success: true, message: "Cập nhật sản phẩm thành công", data: product });
     } catch (error) {
       next(error);
@@ -50,8 +50,8 @@ export class ProductController {
 
   async discontinue(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const product = await productService.setStatus(id, "DISCONTINUED", ctxOf(req));
+      const { sku } = skuParamSchema.parse(req.params);
+      const product = await productService.setStatus(sku, "DISCONTINUED", ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã ngừng kinh doanh sản phẩm", data: product });
     } catch (error) {
       next(error);
@@ -60,8 +60,8 @@ export class ProductController {
 
   async reactivate(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const product = await productService.setStatus(id, "ACTIVE", ctxOf(req));
+      const { sku } = skuParamSchema.parse(req.params);
+      const product = await productService.setStatus(sku, "ACTIVE", ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã kinh doanh lại sản phẩm", data: product });
     } catch (error) {
       next(error);
