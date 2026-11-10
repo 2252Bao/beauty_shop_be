@@ -2,8 +2,10 @@ import { Request, Response, NextFunction } from "express";
 import { SupplierService } from "./supplier.service";
 import {
   createSupplierSchema,
-  idParamSchema,
   listSuppliersQuerySchema,
+  supplierCodeParamSchema,
+  supplierOrdersQuerySchema,
+  supplierProductsQuerySchema,
   updateSupplierSchema,
 } from "./supplier.schema";
 
@@ -16,7 +18,8 @@ export class SupplierController {
     try {
       const query = listSuppliersQuerySchema.parse(req.query);
       const result = await supplierService.getSuppliers(query);
-      return res.status(200).json({ success: true, message: "Lấy danh sách nhà cung cấp thành công", data: result });
+      const message = query.keyword ? "Tìm kiếm thành công" : "Lấy danh sách thành công";
+      return res.status(200).json({ success: true, message, data: result });
     } catch (error) {
       next(error);
     }
@@ -24,9 +27,9 @@ export class SupplierController {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const supplier = await supplierService.getSupplierById(id);
-      return res.status(200).json({ success: true, message: "Lấy thông tin nhà cung cấp thành công", data: supplier });
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
+      const supplier = await supplierService.getSupplierByCode(supplierCode);
+      return res.status(200).json({ success: true, message: "Lấy thông tin thành công", data: supplier });
     } catch (error) {
       next(error);
     }
@@ -44,9 +47,9 @@ export class SupplierController {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
       const data = updateSupplierSchema.parse(req.body);
-      const supplier = await supplierService.updateSupplier(id, data, ctxOf(req));
+      const supplier = await supplierService.updateSupplier(supplierCode, data, ctxOf(req));
       return res.status(200).json({ success: true, message: "Cập nhật nhà cung cấp thành công", data: supplier });
     } catch (error) {
       next(error);
@@ -55,9 +58,30 @@ export class SupplierController {
 
   async deactivate(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const supplier = await supplierService.deactivateSupplier(id, ctxOf(req));
-      return res.status(200).json({ success: true, message: "Đã ngừng hợp tác với nhà cung cấp", data: supplier });
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
+      const result = await supplierService.deactivateSupplier(supplierCode, ctxOf(req));
+      return res.status(200).json({ success: true, message: "Ngừng hợp tác thành công", data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async restore(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
+      const result = await supplierService.restoreSupplier(supplierCode, ctxOf(req));
+      return res.status(200).json({ success: true, message: "Khôi phục nhà cung cấp thành công", data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getPurchaseOrders(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
+      const query = supplierOrdersQuerySchema.parse(req.query);
+      const result = await supplierService.getSupplierPurchaseOrders(supplierCode, query);
+      return res.status(200).json({ success: true, message: "Lấy lịch sử nhập hàng thành công", data: result });
     } catch (error) {
       next(error);
     }
@@ -65,9 +89,10 @@ export class SupplierController {
 
   async getProducts(req: Request, res: Response, next: NextFunction) {
     try {
-      const { id } = idParamSchema.parse(req.params);
-      const result = await supplierService.getSupplierProducts(id);
-      return res.status(200).json({ success: true, message: "Lấy danh sách sản phẩm cung ứng thành công", data: result });
+      const { supplierCode } = supplierCodeParamSchema.parse(req.params);
+      const query = supplierProductsQuerySchema.parse(req.query);
+      const result = await supplierService.getSupplierProducts(supplierCode, query);
+      return res.status(200).json({ success: true, message: "Lấy danh sách sản phẩm thành công", data: result });
     } catch (error) {
       next(error);
     }
