@@ -11,6 +11,7 @@ import rbacRoutes from "./modules/rbac/rbac.routes";
 import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
 import categoryRoutes from "./modules/categories/category.routes";
+import productRoutes from "./modules/products/product.routes";
 import disposalRoutes from "./modules/disposals/disposal.routes";
 
 import prisma from "./config/prisma";
@@ -42,6 +43,7 @@ app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
 app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/categories", categoryRoutes);
+app.use("/api/v1/products", productRoutes);
 
 // Middleware xử lý 404 (Không tìm thấy route)
 app.use((_req: Request, res: Response) => {
