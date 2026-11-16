@@ -8,7 +8,6 @@ import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
 import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
 import userRoutes from "./modules/users/user.routes";
-import disposalRoutes from "./modules/disposals/disposal.routes";
 
 import prisma from "./config/prisma";
 
@@ -33,7 +32,6 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/customers", customerRoutes);
 app.use("/api/v1/loyalty-config", loyaltyRoutes);
 app.use("/api/v1/shifts", shiftRoutes);
-app.use("/api/v1/disposals", disposalRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
 
