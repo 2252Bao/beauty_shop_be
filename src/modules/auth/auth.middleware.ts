@@ -74,3 +74,38 @@ export function requireRoles(...allowedRoles: string[]) {
     return next();
   };
 }
+
+export function requirePermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        return sendAuthError(res, 401, "AUTH_UNAUTHORIZED", "Vui lòng đăng nhập");
+      }
+
+      if (req.user.roles.includes("ADMIN")) {
+        return next();
+      }
+
+      const roles = await prisma.role.findMany({
+        where: { roleCode: { in: req.user.roles } },
+        select: {
+          rolePermissions: {
+            select: { permission: { select: { permissionCode: true } } },
+          },
+        },
+      });
+      const permissions = new Set(
+        roles.flatMap(({ rolePermissions }) =>
+          rolePermissions.map(({ permission }) => permission.permissionCode)),
+      );
+
+      if (!permissions.has(permission)) {
+        return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
+      }
+
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
