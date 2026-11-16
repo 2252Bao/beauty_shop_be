@@ -63,14 +63,8 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  return requireRoles("ADMIN")(req, res, next);
-}
-
-export function requireRoles(...allowedRoles: string[]) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    if (!req.user?.roles.some((role) => allowedRoles.includes(role))) {
-      return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
-    }
-    return next();
-  };
+  if (!req.user?.roles.includes("ADMIN")) {
+    return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
+  }
+  return next();
 }

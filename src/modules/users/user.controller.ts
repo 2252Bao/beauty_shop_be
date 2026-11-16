@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { UserService } from "./user.service";
-import { createUserSchema, listUsersQuerySchema, usernameParamSchema } from "./user.schema";
+import { createUserSchema, listUsersQuerySchema } from "./user.schema";
 
 const userService = new UserService();
 
@@ -29,20 +29,6 @@ export class UserController {
     try {
       const data = await userService.getMe(req.user!.userId);
       return res.status(200).json({ success: true, message: "Lấy thông tin tài khoản thành công", data });
-    } catch (error) {
-      return next(error);
-    }
-  }
-
-  async unlock(req: Request, res: Response, next: NextFunction) {
-    try {
-      const username = usernameParamSchema.parse(req.params.username);
-      const data = await userService.unlock(username);
-      return res.status(200).json({
-        success: true,
-        message: "Mở khóa tài khoản thành công",
-        data,
-      });
     } catch (error) {
       return next(error);
     }
