@@ -216,10 +216,22 @@ model Batch {
   purchaseOrderDetails PurchaseOrderDetail[]
   orderDetails         OrderDetail[]
   returnOrderDetails   ReturnOrderDetail[]
+  displayStock         DisplayStock?
 
   @@unique([productId, lotCode])
   @@index([productId, expDate])
   @@map("BATCHES")
+}
+
+model DisplayStock {
+  id        Int      @id @default(autoincrement())
+  batchId   Int      @unique @map("batch_id")
+  quantity  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  batch Batch @relation(fields: [batchId], references: [id])
+
+  @@map("DISPLAY_STOCK")
 }
 
 model StockMovement {
