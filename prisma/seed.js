@@ -12,10 +12,10 @@ if (!commonPassword) {
 }
 
 const tiers = [
-  { tierCode: "BRONZE", tierName: "Hạng Đồng", minSpend: 0, discountRate: 0 },
-  { tierCode: "SILVER", tierName: "Hạng Bạc", minSpend: 2000000, discountRate: 0.05 },
-  { tierCode: "GOLD", tierName: "Hạng Vàng", minSpend: 5000000, discountRate: 0.1 },
-  { tierCode: "DIAMOND", tierName: "Hạng Kim Cương", minSpend: 15000000, discountRate: 0.15 },
+  { tierCode: "BRONZE", tierName: "Hạng Đồng", minSpend: 0, discountRate: 0, returnWindowDays: 3 },
+  { tierCode: "SILVER", tierName: "Hạng Bạc", minSpend: 2000000, discountRate: 0.05, returnWindowDays: 7 },
+  { tierCode: "GOLD", tierName: "Hạng Vàng", minSpend: 5000000, discountRate: 0.1, returnWindowDays: 15 },
+  { tierCode: "DIAMOND", tierName: "Hạng Kim Cương", minSpend: 15000000, discountRate: 0.15, returnWindowDays: 30 },
 ];
 
 const roles = [
@@ -23,6 +23,7 @@ const roles = [
   { roleCode: "STORE_MANAGER", roleName: "Cửa hàng trưởng", description: "Quản lý doanh thu, nhân sự, kiểm kê", isSystem: true },
   { roleCode: "INVENTORY_STAFF", roleName: "Nhân viên kho", description: "Quản lý lô hàng, nhập kho, hủy hàng", isSystem: true },
   { roleCode: "CASHIER", roleName: "Nhân viên thu ngân", description: "Lập hóa đơn bán lẻ, xử lý đổi trả hàng", isSystem: true },
+  { roleCode: "LEAD_CASHIER", roleName: "Thu ngân trưởng", description: "Duyệt các trường hợp đổi trả cần phê duyệt", isSystem: true },
 ];
 
 const permissions = [
@@ -49,6 +50,7 @@ const rolePermissionCodes = {
   ],
   INVENTORY_STAFF: ["INVENTORY_VIEW", "INVENTORY_CHECK", "INVENTORY_IMPORT", "INVENTORY_DISPOSAL"],
   CASHIER: ["POS_CREATE_ORDER", "POS_PROCESS_RETURN", "POS_CLOSE_SHIFT", "CUSTOMER_VIEW", "CUSTOMER_MANAGE"],
+  LEAD_CASHIER: ["POS_PROCESS_RETURN", "POS_CLOSE_SHIFT"],
 };
 
 const users = [
@@ -60,6 +62,15 @@ const users = [
     phoneNumber: "0900000101",
     roleCode: "ADMIN",
     mustChangePassword: false,
+  },
+  {
+    employeeCode: "NV0005",
+    username: "leadcashier01",
+    fullName: "Thu Ngân Trưởng",
+    email: "leadcashier@example.com",
+    phoneNumber: "0900000105",
+    roleCode: "LEAD_CASHIER",
+    mustChangePassword: true,
   },
   {
     employeeCode: "NV0002",
@@ -97,7 +108,12 @@ async function seed() {
     for (const tier of tiers) {
       await tx.customerTier.upsert({
         where: { tierCode: tier.tierCode },
-        update: { tierName: tier.tierName, minSpend: tier.minSpend, discountRate: tier.discountRate },
+        update: {
+          tierName: tier.tierName,
+          minSpend: tier.minSpend,
+          discountRate: tier.discountRate,
+          returnWindowDays: tier.returnWindowDays,
+        },
         create: tier,
       });
     }
@@ -217,9 +233,99 @@ async function seed() {
         create: customer,
       });
     }
+
+    const admin = await tx.user.findUniqueOrThrow({ where: { username: "admin" } });
+    await tx.systemSetting.upsert({
+      where: { settingKey: "LOYALTY_AMOUNT_PER_POINT" },
+      update: {
+        settingValue: "100",
+        description: "Số tiền VND quy đổi thành một điểm thưởng",
+        updatedBy: admin.id,
+      },
+      create: {
+        settingKey: "LOYALTY_AMOUNT_PER_POINT",
+        settingValue: "100",
+        description: "Số tiền VND quy đổi thành một điểm thưởng",
+        updatedBy: admin.id,
+      },
+    });
+
+    const activeDefaultReturnPolicy = await tx.returnPolicy.findFirst({
+      where: { isDefault: true, status: "ACTIVE" },
+      select: { id: true },
+    });
+    if (!activeDefaultReturnPolicy) {
+      await tx.returnPolicy.updateMany({
+        where: { isDefault: true },
+        data: { isDefault: false },
+      });
+      await tx.returnPolicy.create({
+        data: {
+          policyName: "Chính sách đổi trả mặc định",
+          maxReturnDays: 7,
+          isDefault: true,
+          status: "ACTIVE",
+        },
+      });
+    }
+
+    const defaultReturnPolicy = await tx.returnPolicy.findFirstOrThrow({
+      where: { isDefault: true, status: "ACTIVE" },
+    });
+    await tx.returnPolicy.update({
+      where: { id: defaultReturnPolicy.id },
+      data: { refundOtpThreshold: 500000 },
+    });
+    const returnPolicyRules = [
+      {
+        caseCode: "MANUFACTURER_DEFECT",
+        caseName: "Lỗi từ nhà sản xuất",
+        returnWindowDays: 7,
+        useTierWindow: false,
+        requireSealed: false,
+        approverRole: null,
+        refundMethod: "EXCHANGE_OR_REFUND",
+      },
+      {
+        caseCode: "SKIN_ALLERGY",
+        caseName: "Kích ứng da",
+        returnWindowDays: 7,
+        useTierWindow: false,
+        requireSealed: false,
+        approverRole: null,
+        refundMethod: "EXCHANGE_OR_REFUND",
+      },
+      {
+        caseCode: "CHANGE_OF_MIND",
+        caseName: "Khách hàng đổi ý",
+        returnWindowDays: null,
+        useTierWindow: true,
+        requireSealed: true,
+        approverRole: "LEAD_CASHIER",
+        refundMethod: "EXCHANGE_OR_REFUND",
+      },
+      {
+        caseCode: "NEAR_EXPIRY_SALE",
+        caseName: "Hàng sale cận date",
+        returnWindowDays: 0,
+        useTierWindow: false,
+        requireSealed: false,
+        approverRole: null,
+        refundMethod: "NONE",
+      },
+    ];
+    for (const rule of returnPolicyRules) {
+      await tx.returnPolicyRule.upsert({
+        where: {
+          policyId_caseCode: { policyId: defaultReturnPolicy.id, caseCode: rule.caseCode },
+        },
+        update: rule,
+        create: { policyId: defaultReturnPolicy.id, ...rule },
+      });
+    }
   }, { maxWait: 10000, timeout: 60000 });
 
-  console.log("Seed completed: tiers, roles, permissions, four test accounts, and two customers.");
+  console.log("Seed completed: tiers, roles, permissions, five test accounts, two customers, loyalty config, and default return policy.");
 }
 
 seed()
