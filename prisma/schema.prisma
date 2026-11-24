@@ -34,8 +34,11 @@ model User {
   settingsUpdated    SystemSetting[]
   shiftsAsCashier    CashierShift[]   @relation("CashierUser")
   shiftsHandover     CashierShift[]   @relation("HandoverUser")
+  shiftsClosed       CashierShift[]    @relation("ShiftClosedBy")
+  cashMovements      CashMovement[]
   orders             Order[]
   returnOrders       ReturnOrder[]
+  returnsApproved    ReturnOrder[]     @relation("ReturnApprovedBy")
   stockMovements     StockMovement[]
   checksCreated      InventoryCheck[] @relation("CheckCreatedBy")
   checksApproved     InventoryCheck[] @relation("CheckApprovedBy")
@@ -216,10 +219,22 @@ model Batch {
   purchaseOrderDetails PurchaseOrderDetail[]
   orderDetails         OrderDetail[]
   returnOrderDetails   ReturnOrderDetail[]
+  displayStock         DisplayStock?
 
   @@unique([productId, lotCode])
   @@index([productId, expDate])
   @@map("BATCHES")
+}
+
+model DisplayStock {
+  id        Int      @id @default(autoincrement())
+  batchId   Int      @unique @map("batch_id")
+  quantity  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  batch Batch @relation(fields: [batchId], references: [id])
+
+  @@map("DISPLAY_STOCK")
 }
 
 model StockMovement {
@@ -383,6 +398,7 @@ model CustomerTier {
   tierName     String      @unique @map("tier_name") @db.VarChar(50)
   minSpend     Decimal     @unique @map("min_spend") @db.Decimal(14, 2)
   discountRate Decimal     @default(0) @map("discount_rate") @db.Decimal(4, 2)
+  returnWindowDays Int     @default(3) @map("return_window_days")
 
   customers    Customer[]
   promotions   Promotion[]
@@ -543,11 +559,14 @@ model CashierShift {
   note                 String?       @db.Text
   status               String        @default("OPEN") @db.VarChar(20)
   handoverConfirmedBy  Int?          @map("handover_confirmed_by")
+  closedBy            Int?      @map("closed_by")
 
   cashier              User          @relation("CashierUser", fields: [cashierId], references: [id])
   handoverUser         User?         @relation("HandoverUser", fields: [handoverConfirmedBy], references: [id])
+  closedUser    User?          @relation("ShiftClosedBy", fields: [closedBy], references: [id])
   orders               Order[]
   returnOrders         ReturnOrder[]
+  cashMovements CashMovement[]
 
   @@map("CASHIER_SHIFTS")
 }
@@ -558,10 +577,30 @@ model ReturnPolicy {
   maxReturnDays Int      @default(7) @map("max_return_days")
   isDefault     Boolean  @default(false) @map("is_default")
   status        String   @default("ACTIVE") @db.VarChar(20)
+  refundOtpThreshold Decimal @default(500000) @map("refund_otp_threshold") @db.Decimal(12, 2)
 
   orders        Order[]
+  rules        ReturnPolicyRule[]
+  returnOrders ReturnOrder[]
 
   @@map("RETURN_POLICIES")
+}
+
+model ReturnPolicyRule {
+  id               Int     @id @default(autoincrement()) @map("rule_id")
+  policyId         Int     @map("policy_id")
+  caseCode         String  @map("case_code") @db.VarChar(40)
+  caseName         String  @map("case_name") @db.VarChar(100)
+  returnWindowDays Int?    @map("return_window_days")
+  useTierWindow    Boolean @default(false) @map("use_tier_window")
+  requireSealed    Boolean @default(false) @map("require_sealed")
+  approverRole     String? @map("approver_role") @db.VarChar(50)
+  refundMethod     String  @map("refund_method") @db.VarChar(30)
+
+  policy ReturnPolicy @relation(fields: [policyId], references: [id])
+
+  @@unique([policyId, caseCode])
+  @@map("RETURN_POLICY_RULES")
 }
 
 model Order {
@@ -583,6 +622,7 @@ model Order {
   totalAmount          Decimal       @map("total_amount") @db.Decimal(12, 2)
   exchangeReturnId     Int?          @map("exchange_return_id")
   exchangeCreditAmount Decimal       @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
+  tierReturnWindowDays Int?      @map("tier_return_window_days")
   paymentMethod        String?       @map("payment_method") @db.VarChar(20)
   amountReceived       Decimal?      @map("amount_received") @db.Decimal(12, 2)
   changeDue            Decimal?      @map("change_due") @db.Decimal(12, 2)
@@ -641,20 +681,33 @@ model ReturnOrder {
   originalOrderId   Int                 @map("original_order_id")
   shiftId           Int                 @map("shift_id")
   processedBy       Int                 @map("processed_by")
+  policyId             Int?      @map("policy_id")
   returnReason      String              @map("return_reason") @db.VarChar(30)
   returnNote        String?             @map("return_note") @db.Text
   totalRefundAmount Decimal             @map("total_refund_amount") @db.Decimal(12, 2)
-  refundMethod      String              @map("refund_method") @db.VarChar(20)
+  refundMethod         String?   @map("refund_method") @db.VarChar(20)
   pointsRevoked     Int                 @default(0) @map("points_revoked")
   status            String              @default("COMPLETED") @db.VarChar(30)
+  approvedBy           Int?      @map("approved_by")
+  approvedAt           DateTime? @map("approved_at")
+  rejectReason         String?   @map("reject_reason") @db.Text
+  refundOtpHash        String?   @map("refund_otp_hash") @db.VarChar(64)
+  refundOtpExpiresAt   DateTime? @map("refund_otp_expires_at")
+  refundOtpAttempts    Int       @default(0) @map("refund_otp_attempts")
+  exchangeCreditAmount Decimal   @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
+  inventoryRestockedAt DateTime? @map("inventory_restocked_at")
+  customerSpendReversedAt DateTime? @map("customer_spend_reversed_at")
   createdAt         DateTime            @default(now()) @map("created_at")
 
   originalOrder     Order               @relation("OriginalOrder", fields: [originalOrderId], references: [id])
   shift             CashierShift        @relation(fields: [shiftId], references: [id])
+  policy         ReturnPolicy?       @relation(fields: [policyId], references: [id])
   processedUser     User                @relation(fields: [processedBy], references: [id])
+  approver       User?               @relation("ReturnApprovedBy", fields: [approvedBy], references: [id])
   details           ReturnOrderDetail[]
   exchangeOrders    Order[]             @relation("ExchangeOrder")
   pointHistories    PointHistory[]
+  cashMovement   CashMovement?
 
   @@index([createdAt])
   @@map("RETURN_ORDERS")
@@ -676,4 +729,22 @@ model ReturnOrderDetail {
   batch         Batch       @relation(fields: [batchId], references: [id])
 
   @@map("RETURN_ORDER_DETAILS")
+}
+
+model CashMovement {
+  id        BigInt   @id @default(autoincrement()) @map("cash_movement_id")
+  shiftId   Int      @map("shift_id")
+  createdBy Int      @map("created_by")
+  returnId  Int?     @unique @map("return_id")
+  type      String   @db.VarChar(20)
+  amount    Decimal  @db.Decimal(12, 2)
+  reason    String   @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  shift       CashierShift @relation(fields: [shiftId], references: [id])
+  user        User         @relation(fields: [createdBy], references: [id])
+  returnOrder ReturnOrder? @relation(fields: [returnId], references: [id])
+
+  @@index([shiftId, createdAt])
+  @@map("CASH_MOVEMENTS")
 }
