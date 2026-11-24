@@ -8,6 +8,7 @@ import inventoryCheckRoutes from "./modules/inventory-checks/inventory-check.rou
 import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
 import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
+import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
 import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
 import categoryRoutes from "./modules/categories/category.routes";
@@ -41,6 +42,7 @@ app.use("/api/v1/shifts", shiftRoutes);
 app.use("/api/v1/disposals", disposalRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
+app.use("/api/v1/purchase-orders", purchaseOrderRoutes);
 app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/categories", categoryRoutes);
 app.use("/api/v1/products", productRoutes);
