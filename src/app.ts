@@ -3,6 +3,7 @@ import "dotenv/config";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import authRoutes from "./modules/auth/auth.routes";
+import auditLogRoutes from "./modules/audit-logs/audit-log.routes";
 import customerRoutes from "./modules/customers/customer.routes";
 import inventoryCheckRoutes from "./modules/inventory-checks/inventory-check.routes";
 import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
@@ -11,6 +12,7 @@ import returnRoutes from "./modules/returns/return.routes";
 import returnPolicyRoutes from "./modules/returns/return-policy.routes";
 import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
+import reportRoutes from "./modules/reports/report.routes";
 import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
 import categoryRoutes from "./modules/categories/category.routes";
@@ -37,6 +39,7 @@ app.get("/api/health", async (_req: Request, res: Response) => {
 
 // 2. GẮN CÁC ROUTE NGHIỆP VỤ TẠI ĐÂY (trước 404)
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/audit-logs", auditLogRoutes);
 app.use("/api/v1/customers", customerRoutes);
 app.use("/api/v1/inventory-checks", inventoryCheckRoutes);
 app.use("/api/v1/loyalty-config", loyaltyRoutes);
@@ -47,6 +50,7 @@ app.use("/api/v1/shifts", shiftRoutes);
 app.use("/api/v1/disposals", disposalRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
+app.use("/api/v1/reports", reportRoutes);
 app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/categories", categoryRoutes);
 app.use("/api/v1/products", productRoutes);
