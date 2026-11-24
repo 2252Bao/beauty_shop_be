@@ -124,6 +124,12 @@ export class InventoryCheckService {
           where: { id: detail.batchId },
           data: { onHandQty: { increment: diff } },
         });
+        if (diff < 0) {
+          await tx.displayStock.updateMany({
+            where: { batchId: detail.batchId, quantity: { gt: batch.onHandQty } },
+            data: { quantity: batch.onHandQty },
+          });
+        }
 
         await tx.stockMovement.create({
           data: {
