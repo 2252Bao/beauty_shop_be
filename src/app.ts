@@ -3,18 +3,24 @@ import "dotenv/config";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import authRoutes from "./modules/auth/auth.routes";
+import auditLogRoutes from "./modules/audit-logs/audit-log.routes";
 import customerRoutes from "./modules/customers/customer.routes";
+import inventoryCheckRoutes from "./modules/inventory-checks/inventory-check.routes";
+import inventoryRoutes from "./modules/inventory/inventory.routes";
+import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
+import orderRoutes from "./modules/orders/order.routes";
+import returnRoutes from "./modules/returns/return.routes";
+import returnPolicyRoutes from "./modules/returns/return-policy.routes";
+import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
+import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
+import reportRoutes from "./modules/reports/report.routes";
+import supplierRoutes from "./modules/suppliers/supplier.routes";
 import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
 import categoryRoutes from "./modules/categories/category.routes";
 import productRoutes from "./modules/products/product.routes";
-import inventoryRoutes from "./modules/inventory/inventory.routes";
-import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
-import supplierRoutes from "./modules/suppliers/supplier.routes";
-import inventoryCheckRoutes from "./modules/inventory-checks/inventory-check.routes";
 import disposalRoutes from "./modules/disposals/disposal.routes";
-
 
 import prisma from "./config/prisma";
 
@@ -36,7 +42,16 @@ app.get("/api/health", async (_req: Request, res: Response) => {
 
 // 2. GẮN CÁC ROUTE NGHIỆP VỤ TẠI ĐÂY (trước 404)
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/audit-logs", auditLogRoutes);
 app.use("/api/v1/customers", customerRoutes);
+app.use("/api/v1/inventory-checks", inventoryCheckRoutes);
+app.use("/api/v1/inventory", inventoryRoutes);
+app.use("/api/v1/loyalty-config", loyaltyRoutes);
+app.use("/api/v1/orders", orderRoutes);
+app.use("/api/v1/returns", returnRoutes);
+app.use("/api/v1/return-policies", returnPolicyRoutes);
+app.use("/api/v1/shifts", shiftRoutes);
+app.use("/api/v1/disposals", disposalRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
 app.use("/api/v1/categories", categoryRoutes);
@@ -44,9 +59,7 @@ app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/products", productRoutes);
 app.use("/api/v1/suppliers", supplierRoutes);
 app.use("/api/v1/purchase-orders", purchaseOrderRoutes);
-app.use("/api/v1/inventory", inventoryRoutes);
-app.use("/api/v1/inventory-checks", inventoryCheckRoutes);
-app.use("/api/v1/disposals", disposalRoutes);
+app.use("/api/v1/reports", reportRoutes);
 
 // Middleware xử lý 404 (Không tìm thấy route)
 app.use((_req: Request, res: Response) => {
