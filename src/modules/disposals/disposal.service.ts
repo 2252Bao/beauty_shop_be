@@ -118,6 +118,10 @@ export class DisposalService {
             blockedQty: { decrement: detail.blockedAddedQty },
           },
         });
+        await tx.displayStock.updateMany({
+          where: { batchId: detail.batchId, quantity: { gt: batch.onHandQty } },
+          data: { quantity: batch.onHandQty },
+        });
 
         // Ghi biến động âm vào StockMovement
         await tx.stockMovement.create({
