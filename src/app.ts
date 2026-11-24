@@ -14,6 +14,7 @@ import returnPolicyRoutes from "./modules/returns/return-policy.routes";
 import shiftRoutes from "./modules/shifts/shift.routes";
 import rbacRoutes from "./modules/rbac/rbac.routes";
 import supplierRoutes from "./modules/suppliers/supplier.routes";
+import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
 import reportRoutes from "./modules/reports/report.routes";
 import userRoutes from "./modules/users/user.routes";
 import brandRoutes from "./modules/brands/brand.routes";
@@ -53,11 +54,12 @@ app.use("/api/v1/shifts", shiftRoutes);
 app.use("/api/v1/disposals", disposalRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/rbac", rbacRoutes);
-app.use("/api/v1/suppliers", supplierRoutes);
-app.use("/api/v1/reports", reportRoutes);
-app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/categories", categoryRoutes);
+app.use("/api/v1/brands", brandRoutes);
 app.use("/api/v1/products", productRoutes);
+app.use("/api/v1/suppliers", supplierRoutes);
+app.use("/api/v1/purchase-orders", purchaseOrderRoutes);
+app.use("/api/v1/reports", reportRoutes);
 
 // Middleware xử lý 404 (Không tìm thấy route)
 app.use((_req: Request, res: Response) => {
