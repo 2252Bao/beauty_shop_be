@@ -40,6 +40,59 @@ export const employeePerformanceQuerySchema = z.object({
   chart_week: z.string().regex(/^\d{4}-W\d{2}$/).optional(),
 });
 
+export const periodSchema = z.enum(["TODAY", "THIS_WEEK", "THIS_MONTH", "THIS_QUARTER"]);
+
+export const reportDateQuerySchema = z.object({
+  period: periodSchema.optional(),
+  fromDate: z.string().date().optional(),
+  from_date: z.string().date().optional(),
+  toDate: z.string().date().optional(),
+  to_date: z.string().date().optional(),
+}).refine(
+  (query) => {
+    const from = query.fromDate ?? query.from_date;
+    const to = query.toDate ?? query.to_date;
+    return !from || !to || from <= to;
+  },
+  { message: "Ngày bắt đầu không được lớn hơn ngày kết thúc", path: ["fromDate"] },
+);
+
+export const salesReportQuerySchema = reportDateQuerySchema.extend({
+  shiftId: z.coerce.number().int().positive().optional(),
+  shift_id: z.coerce.number().int().positive().optional(),
+  cashierId: z.coerce.number().int().positive().optional(),
+  cashier_id: z.coerce.number().int().positive().optional(),
+});
+
+export const purchasesReportQuerySchema = reportDateQuerySchema.extend({
+  supplierCode: z.string().trim().min(1).max(50).optional(),
+  supplier_code: z.string().trim().min(1).max(50).optional(),
+});
+
+export const productReportQuerySchema = reportDateQuerySchema.extend({
+  type: z.enum(["TOP_SELLING", "SLOW_MOVING"]).default("TOP_SELLING"),
+});
+
+export const comparisonQuerySchema = z.object({
+  fromDate: z.string().date(),
+  toDate: z.string().date(),
+  compareType: z.enum(["PREVIOUS_PERIOD", "SAME_PERIOD_LAST_YEAR"]).default("PREVIOUS_PERIOD"),
+}).refine(
+  (query) => query.fromDate <= query.toDate,
+  { message: "Ngày bắt đầu không được lớn hơn ngày kết thúc", path: ["fromDate"] },
+);
+
+export const reportExportQuerySchema = reportDateQuerySchema.extend({
+  format: z.enum(["XLSX", "PDF"]),
+  period: periodSchema.optional(),
+});
+
 export type ExecutiveDashboardQuery = z.infer<typeof executiveDashboardQuerySchema>;
 export type OrderHistoryQuery = z.infer<typeof orderHistoryQuerySchema>;
 export type EmployeePerformanceQuery = z.infer<typeof employeePerformanceQuerySchema>;
+export type ReportDateQuery = z.infer<typeof reportDateQuerySchema>;
+export type SalesReportQuery = z.infer<typeof salesReportQuerySchema>;
+export type PurchasesReportQuery = z.infer<typeof purchasesReportQuerySchema>;
+export type ProductReportQuery = z.infer<typeof productReportQuerySchema>;
+export type ComparisonQuery = z.infer<typeof comparisonQuerySchema>;
+export type ReportExportQuery = z.infer<typeof reportExportQuerySchema>;
