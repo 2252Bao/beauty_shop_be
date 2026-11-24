@@ -62,6 +62,10 @@ Seed không chứa mật khẩu mặc định. Không chạy trên database prod
 - `/api/v1/users`
 - `/api/v1/rbac`
 - `/api/v1/customers`
+- `/api/v1/orders` (yêu cầu role `CASHIER`)
+- `/api/v1/returns` (đổi trả, hoàn tiền và chính sách)
+- `/api/v1/return-policies` (xem/cập nhật chính sách đổi trả)
+- `/api/v1/shifts` (mở/chốt ca, thu chi và lịch sử ca)
 
 Các API quản lý người dùng và quản trị RBAC yêu cầu đăng nhập bằng tài khoản có vai trò `ADMIN`.
 

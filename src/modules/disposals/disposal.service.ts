@@ -21,21 +21,27 @@ async function generateDisposalCode(): Promise<string> {
 export class DisposalService {
   // ───────── UC-STK-06: Lập đề nghị xuất hủy hàng ─────────
   async createDisposal(input: CreateDisposalInput, ctx: AuditContext) {
-    // Validate từng lô: tồn tại + số lượng không vượt khả dụng
+    const quantitiesByBatch = new Map<number, number>();
     for (const item of input.items) {
-      const batch = await prisma.batch.findUnique({ where: { id: item.batchId } });
-      if (!batch) {
-        throw new AppError(404, "STK_BATCH_NOT_FOUND", `Không tìm thấy lô hàng batchId=${item.batchId}`);
-      }
-      const available = batch.onHandQty - batch.blockedQty;
-      if (item.quantity > available) {
-        throw new AppError(422, "STK_DISPOSAL_QTY_EXCEEDED", "Số lượng hủy vượt quá tồn khả dụng");
-      }
+      quantitiesByBatch.set(
+        item.batchId,
+        (quantitiesByBatch.get(item.batchId) ?? 0) + item.quantity,
+      );
     }
 
     const disposalCode = await generateDisposalCode();
 
     const result = await prisma.$transaction(async (tx) => {
+      for (const [batchId, quantity] of quantitiesByBatch) {
+        const batch = await tx.batch.findUnique({ where: { id: batchId } });
+        if (!batch) {
+          throw new AppError(404, "STK_BATCH_NOT_FOUND", `Không tìm thấy lô hàng batchId=${batchId}`);
+        }
+        if (quantity > batch.onHandQty - batch.blockedQty) {
+          throw new AppError(422, "STK_DISPOSAL_QTY_EXCEEDED", "Số lượng hủy vượt quá tồn khả dụng");
+        }
+      }
+
       const disposal = await tx.disposalRequest.create({
         data: {
           disposalCode,
@@ -55,10 +61,10 @@ export class DisposalService {
       });
 
       // Giữ chỗ (tăng blockedQty) để tránh xuất bán trùng
-      for (const item of input.items) {
+      for (const [batchId, quantity] of quantitiesByBatch) {
         await tx.batch.update({
-          where: { id: item.batchId },
-          data: { blockedQty: { increment: item.quantity } },
+          where: { id: batchId },
+          data: { blockedQty: { increment: quantity } },
         });
       }
 
@@ -71,28 +77,38 @@ export class DisposalService {
       });
 
       return disposal;
-    });
+    }, { isolationLevel: "Serializable" });
 
     return { disposalCode: result.disposalCode, status: result.status };
   }
 
   // ───────── UC-STK-07: Duyệt xuất hủy hàng ─────────
   async approveDisposal(disposalCode: string, ctx: AuditContext) {
-    const disposal = await prisma.disposalRequest.findUnique({
-      where: { disposalCode },
-      include: { details: true },
-    });
-    if (!disposal) throw new AppError(404, "STK_DISPOSAL_NOT_FOUND", "Không tìm thấy phiếu xuất hủy");
-
-    if (disposal.status !== "WAITING_APPROVAL") {
-      throw new AppError(
-        409,
-        "STK_DISPOSAL_ALREADY_PROCESSED",
-        "Phiếu xuất hủy đã được duyệt hoặc từ chối trước đó"
-      );
-    }
-
     const result = await prisma.$transaction(async (tx) => {
+      const disposal = await tx.disposalRequest.findUnique({
+        where: { disposalCode },
+        include: { details: true },
+      });
+      if (!disposal) {
+        throw new AppError(404, "STK_DISPOSAL_NOT_FOUND", "Không tìm thấy phiếu xuất hủy");
+      }
+
+      const claimed = await tx.disposalRequest.updateMany({
+        where: { id: disposal.id, status: "WAITING_APPROVAL" },
+        data: {
+          status: "COMPLETED",
+          approvedBy: ctx.userId,
+          approvedAt: new Date(),
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new AppError(
+          409,
+          "STK_DISPOSAL_ALREADY_PROCESSED",
+          "Phiếu xuất hủy đã được duyệt hoặc từ chối trước đó",
+        );
+      }
+
       for (const detail of disposal.details) {
         // Trừ on_hand_qty và giải phóng blocked_qty
         const batch = await tx.batch.update({
@@ -101,6 +117,10 @@ export class DisposalService {
             onHandQty: { decrement: detail.quantity },
             blockedQty: { decrement: detail.blockedAddedQty },
           },
+        });
+        await tx.displayStock.updateMany({
+          where: { batchId: detail.batchId, quantity: { gt: batch.onHandQty } },
+          data: { quantity: batch.onHandQty },
         });
 
         // Ghi biến động âm vào StockMovement
@@ -117,15 +137,6 @@ export class DisposalService {
         });
       }
 
-      const updated = await tx.disposalRequest.update({
-        where: { disposalCode },
-        data: {
-          status: "COMPLETED",
-          approvedBy: ctx.userId,
-          approvedAt: new Date(),
-        },
-      });
-
       await writeAudit(tx, ctx, {
         action: "APPROVE_DISPOSAL",
         module: "DISPOSAL",
@@ -134,8 +145,8 @@ export class DisposalService {
         details: { disposalCode },
       });
 
-      return updated;
-    });
+      return { disposalCode: disposal.disposalCode, status: "COMPLETED" };
+    }, { isolationLevel: "Serializable" });
 
     return { disposalCode: result.disposalCode, status: result.status };
   }

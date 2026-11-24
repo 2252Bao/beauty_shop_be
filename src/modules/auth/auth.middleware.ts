@@ -63,20 +63,25 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.user?.roles.includes("ADMIN")) {
-    return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
-  }
-  return next();
+  return requireRoles("ADMIN")(req, res, next);
 }
 
-export const requirePermission = (permission: string) => {
+export function requireRoles(...allowedRoles: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user?.roles.some((role) => allowedRoles.includes(role))) {
+      return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
+    }
+    return next();
+  };
+}
+
+export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.user) {
         return sendAuthError(res, 401, "AUTH_UNAUTHORIZED", "Vui lòng đăng nhập");
       }
 
-      // ADMIN role bypasses all permission checks
       if (req.user.roles.includes("ADMIN")) {
         return next();
       }
@@ -89,12 +94,12 @@ export const requirePermission = (permission: string) => {
           },
         },
       });
-
-      const userPermissions = new Set(
-        roles.flatMap((r) => r.rolePermissions.map((rp) => rp.permission.permissionCode))
+      const permissions = new Set(
+        roles.flatMap(({ rolePermissions }) =>
+          rolePermissions.map(({ permission }) => permission.permissionCode)),
       );
 
-      if (!userPermissions.has(permission)) {
+      if (!permissions.has(permission)) {
         return sendAuthError(res, 403, "AUTH_FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
       }
 
@@ -103,4 +108,4 @@ export const requirePermission = (permission: string) => {
       return next(error);
     }
   };
-};
+}

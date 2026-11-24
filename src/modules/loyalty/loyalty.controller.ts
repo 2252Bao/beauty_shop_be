@@ -1,28 +1,33 @@
-import { Request, Response, NextFunction } from "express";
+import type { NextFunction, Request, Response } from "express";
+import { ZodError } from "zod";
+import { loyaltyConfigSchema } from "./loyalty.schema";
 import { LoyaltyService } from "./loyalty.service";
-import { updateLoyaltyConfigSchema } from "./loyalty.schema";
 
 const loyaltyService = new LoyaltyService();
 
-const ctxOf = (req: Request) => ({ userId: req.user!.userId, ip: req.ip });
-
 export class LoyaltyController {
-  async getConfig(_req: Request, res: Response, next: NextFunction) {
-    try {
-      const data = await loyaltyService.getConfig();
-      return res.status(200).json({ success: true, message: "Lấy cấu hình thành công", data });
-    } catch (error) {
-      next(error);
-    }
-  }
-
   async updateConfig(req: Request, res: Response, next: NextFunction) {
     try {
-      const input = updateLoyaltyConfigSchema.parse(req.body);
-      const data = await loyaltyService.updateConfig(input, ctxOf(req));
+      let input;
+      try {
+        input = loyaltyConfigSchema.parse(req.body);
+      } catch (error) {
+        if (!(error instanceof ZodError)) throw error;
+        const pointRateInvalid = error.issues.some((issue) => issue.path[0] === "amountPerPoint");
+        throw Object.assign(
+          new Error(pointRateInvalid
+            ? "Tỷ lệ quy đổi điểm không hợp lệ"
+            : "Mức chi tiêu của hạng sau phải lớn hơn hạng trước"),
+          {
+            statusCode: 422,
+            errorCode: pointRateInvalid ? "CUS_POINT_RATE_INVALID" : "CUS_TIER_SPEND_INVALID",
+          },
+        );
+      }
+      const data = await loyaltyService.updateConfig(input, req.user!.userId);
       return res.status(200).json({ success: true, message: "Lưu cấu hình thành công", data });
     } catch (error) {
-      next(error);
+      return next(error);
     }
   }
 }
