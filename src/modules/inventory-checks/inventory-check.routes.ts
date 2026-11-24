@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { authenticate, requirePermission } from "../auth/auth.middleware";
 import { InventoryCheckController } from "./inventory-check.controller";
+import { DisplayStockController } from "./display-stock.controller";
 
 const router = Router();
 const controller = new InventoryCheckController();
+const displayStockController = new DisplayStockController();
 
 router.use(authenticate);
 
@@ -14,5 +16,7 @@ const canApprove = requirePermission("INVENTORY_APPROVE");
 
 router.post("/", canCreate, (req, res, next) => controller.create(req, res, next));
 router.post("/:checkCode/approve", canApprove, (req, res, next) => controller.approve(req, res, next));
+router.get("/display-stock", canCreate, (req, res, next) => displayStockController.list(req, res, next));
+router.put("/display-stock/:batchId", canCreate, (req, res, next) => displayStockController.update(req, res, next));
 
 export default router;

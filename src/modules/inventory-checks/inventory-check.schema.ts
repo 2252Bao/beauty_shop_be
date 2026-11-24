@@ -14,5 +14,13 @@ export const listInventoryChecksQuerySchema = z.object({
   ...pageFields,
 });
 
+export const displayStockParamSchema = z.object({
+  batchId: z.coerce.number().int().positive(),
+});
+
+export const updateDisplayStockSchema = z.object({
+  quantity: z.number().int().nonnegative().max(2147483647),
+});
+
 export type CreateInventoryCheckInput = z.infer<typeof createInventoryCheckSchema>;
 export type ListInventoryChecksQuery = z.infer<typeof listInventoryChecksQuerySchema>;
