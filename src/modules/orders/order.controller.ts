@@ -73,6 +73,34 @@ export class OrderController {
     }
   }
 
+  async removeVoucher(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { orderCode } = orderCodeParamSchema.parse(req.params);
+      const data = await orderService.removeVoucher(orderCode, req.user!.userId);
+      return res.status(200).json({
+        success: true,
+        message: "Gỡ mã khuyến mãi khỏi đơn hàng thành công",
+        data,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  async cancel(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { orderCode } = orderCodeParamSchema.parse(req.params);
+      const data = await orderService.cancelOrder(orderCode, req.user!.userId);
+      return res.status(200).json({
+        success: true,
+        message: "Hủy đơn hàng thành công",
+        data,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
   async pay(req: Request, res: Response, next: NextFunction) {
     try {
       const { orderCode } = orderCodeParamSchema.parse(req.params);

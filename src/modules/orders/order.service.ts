@@ -390,6 +390,91 @@ export class OrderService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
+  async cancelOrder(orderCode: string, cashierId: number) {
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { orderCode, cashierId },
+        select: { id: true, orderCode: true, status: true, orderPromotionId: true },
+      });
+      if (!order) throw serviceError(404, "POS_ORDER_NOT_FOUND", "Không tìm thấy đơn hàng");
+      if (order.status !== "DRAFT" && order.status !== "WAITING_FOR_PAYMENT") {
+        throw serviceError(409, "POS_ORDER_NOT_CANCELLABLE", "Chỉ hủy được đơn nháp hoặc đơn chờ thanh toán");
+      }
+      const updated = await tx.order.updateMany({
+        where: { id: order.id, status: { in: ["DRAFT", "WAITING_FOR_PAYMENT"] } },
+        data: { status: "CANCELLED" },
+      });
+      if (updated.count !== 1) throw serviceError(409, "POS_ORDER_NOT_CANCELLABLE", "Trạng thái đơn hàng đã thay đổi");
+
+      return {
+        orderCode,
+        status: "CANCELLED",
+        voucherRestored: false,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async removeVoucher(orderCode: string, cashierId: number) {
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { orderCode, cashierId },
+        include: { orderDetails: { orderBy: { id: "asc" } } },
+      });
+      if (!order) throw serviceError(404, "POS_ORDER_NOT_FOUND", "Không tìm thấy đơn hàng");
+      if (order.status !== "DRAFT" && order.status !== "WAITING_FOR_PAYMENT") {
+        throw serviceError(409, "POS_ORDER_NOT_PAYABLE", "Không thể gỡ voucher khỏi đơn đã thanh toán");
+      }
+      if (order.orderPromotionId === null) {
+        throw serviceError(409, "PROM_VOUCHER_NOT_APPLIED", "Đơn hàng chưa áp dụng voucher");
+      }
+
+      let taxAmount = money(0);
+      let netAmount = money(0);
+      for (const detail of order.orderDetails) {
+        const lineTotal = money(
+          detail.unitPrice
+            .mul(detail.quantity)
+            .minus(detail.lineDiscount)
+            .minus(detail.tierDiscount)
+            .minus(detail.pointsDiscount),
+        );
+        const lineTax = money(lineTotal.mul(detail.taxRate));
+        taxAmount = taxAmount.plus(lineTax);
+        netAmount = netAmount.plus(lineTotal);
+        await tx.orderDetail.update({
+          where: { id: detail.id },
+          data: {
+            orderDiscount: money(0),
+            lineTotal,
+            taxAmount: lineTax,
+          },
+        });
+      }
+      const discountAmount = money(
+        order.lineDiscountAmount
+          .plus(order.tierDiscountAmount)
+          .plus(order.pointsDiscountAmount),
+      );
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          orderPromotionId: null,
+          orderDiscountAmount: money(0),
+          discountAmount,
+          taxAmount,
+          totalAmount: money(netAmount.plus(taxAmount)),
+        },
+      });
+      return {
+        orderCode,
+        voucherCode: null,
+        discountAmount: 0,
+        taxAmount: taxAmount.toNumber(),
+        totalAmount: money(netAmount.plus(taxAmount)).toNumber(),
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   async pay(
     orderCode: string,
     input: { paymentMethod: "CASH" | "BANK_TRANSFER" | "CARD"; amountReceived?: number },
