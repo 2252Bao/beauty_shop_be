@@ -183,6 +183,53 @@ export class ProductService {
     if (before.status === status) return toDto(before);
     return prisma.$transaction(async (tx) => {
       const row = await tx.product.update({ where: { id: before.id }, data: { status }, include });
+      if (status === "DISCONTINUED") {
+        const batches = await tx.batch.findMany({
+          where: { productId: before.id, onHandQty: { gt: 0 }, lockedByCheckId: null },
+          select: { id: true, expDate: true, onHandQty: true, blockedQty: true, costPrice: true },
+          orderBy: [{ expDate: "asc" }, { id: "asc" }],
+        });
+        const items = batches
+          .map((batch) => ({
+            batch,
+            quantity: batch.onHandQty - batch.blockedQty,
+          }))
+          .filter((item) => item.quantity > 0);
+        if (items.length > 0) {
+          const disposalCode = `DISP${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, "0")}${String(Date.now()).slice(-6)}`;
+          const disposal = await tx.disposalRequest.create({
+            data: {
+              disposalCode,
+              reasonCode: "DISCONTINUED_PRODUCT",
+              reason: `Tự động chuyển tồn còn lại sang xuất hủy khi ngừng kinh doanh SKU ${sku}`,
+              status: "WAITING_APPROVAL",
+              requestedBy: ctx.userId,
+              details: {
+                create: items.map(({ batch, quantity }) => ({
+                  batchId: batch.id,
+                  quantity,
+                  blockedAddedQty: quantity,
+                  unitCost: batch.costPrice,
+                  itemReason: "Ngừng kinh doanh sản phẩm",
+                })),
+              },
+            },
+          });
+          for (const { batch, quantity } of items) {
+            await tx.batch.update({
+              where: { id: batch.id },
+              data: { blockedQty: { increment: quantity } },
+            });
+          }
+          await writeAudit(tx, ctx, {
+            action: "CREATE_AUTO_DISPOSAL",
+            module: "DISPOSAL",
+            entityType: "DisposalRequest",
+            entityId: disposal.id,
+            details: { sku, disposalCode, totalLines: items.length },
+          });
+        }
+      }
       await writeAudit(tx, ctx, {
         action: status === "ACTIVE" ? "REACTIVATE_PRODUCT" : "DISCONTINUE_PRODUCT",
         module: "PRODUCT",

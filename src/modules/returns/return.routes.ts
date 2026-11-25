@@ -8,6 +8,8 @@ const cashierOnly = [authenticate, requireRoles("CASHIER")];
 
 router.get("/", authenticate, requireRoles("ADMIN", "STORE_MANAGER", "CASHIER"),
   (req, res, next) => controller.list(req, res, next));
+router.get("/export", authenticate, requireRoles("ADMIN", "STORE_MANAGER", "CASHIER"),
+  (req, res, next) => controller.export(req, res, next));
 router.post("/", ...cashierOnly, (req, res, next) => controller.create(req, res, next));
 router.get("/:returnCode", authenticate, requireRoles("ADMIN", "STORE_MANAGER", "CASHIER"),
   (req, res, next) => controller.getByCode(req, res, next));

@@ -35,12 +35,6 @@ export class CustomerService {
   async createCustomer(data: {
     fullName: string;
     phoneNumber: string;
-    email?: string | null;
-    dateOfBirth?: string | null;
-    gender?: string | null;
-    address?: string | null;
-    skinType?: string | null;
-    note?: string | null;
   }) {
     // 1. Kiểm tra trùng SĐT (phoneNumber là unique)
     const existed = await prisma.customer.findUnique({
@@ -79,12 +73,6 @@ export class CustomerService {
         customerCode,
         fullName: data.fullName,
         phoneNumber: data.phoneNumber,
-        email: data.email,
-        dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
-        gender: data.gender,
-        address: data.address,
-        skinType: data.skinType,
-        note: data.note,
         tierId: defaultTier.id,
         rewardPoints: 0,
         totalSpent: 0,

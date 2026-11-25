@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { PurchaseOrderService } from "./purchase-order.service";
 import { listPurchaseOrdersQuerySchema, poCodeParamSchema, purchaseOrderBodySchema } from "./purchase-order.schema";
+import { sendXlsx, toXlsxBuffer } from "../../utils/xlsx";
 
 const poService = new PurchaseOrderService();
 
@@ -55,6 +56,28 @@ export class PurchaseOrderController {
       const { poCode } = poCodeParamSchema.parse(req.params);
       const po = await poService.cancelPurchaseOrder(poCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Đã hủy phiếu nhập nháp", data: po });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async export(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = listPurchaseOrdersQuerySchema.parse(req.query);
+      const result = await poService.getPurchaseOrders(query);
+      const rows = result.items.map((item) => ({
+        "Mã phiếu": item.poCode,
+        "Trạng thái": item.status,
+        "Nhà cung cấp": item.supplierName,
+        "Mã NCC": item.supplierCode,
+        "Số hóa đơn NCC": item.supplierInvoiceNo ?? "",
+        "Số dòng sản phẩm": item.itemCount,
+        "Tổng tiền": item.totalAmount,
+        "Người tạo": item.createdBy,
+        "Ngày tạo": item.createdAt,
+        "Ngày ghi nhận": item.confirmedAt,
+      }));
+      return sendXlsx(res as never, toXlsxBuffer("PhieuNhapHang", rows), "phieu-nhap-hang.xlsx");
     } catch (error) {
       next(error);
     }

@@ -19,6 +19,23 @@ async function generateDisposalCode(): Promise<string> {
 }
 
 export class DisposalService {
+  async getDisposalForExport(disposalCode: string) {
+    const disposal = await prisma.disposalRequest.findUnique({
+      where: { disposalCode },
+      include: {
+        details: {
+          include: {
+            batch: {
+              include: { product: { select: { sku: true, productName: true } } },
+            },
+          },
+        },
+      },
+    });
+    if (!disposal) throw new AppError(404, "STK_DISPOSAL_NOT_FOUND", "Không tìm thấy phiếu xuất hủy");
+    return disposal;
+  }
+
   // ───────── UC-STK-06: Lập đề nghị xuất hủy hàng ─────────
   async createDisposal(input: CreateDisposalInput, ctx: AuditContext) {
     const quantitiesByBatch = new Map<number, number>();

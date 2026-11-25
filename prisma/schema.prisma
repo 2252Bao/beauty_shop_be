@@ -42,6 +42,7 @@ model User {
   stockMovements     StockMovement[]
   checksCreated      InventoryCheck[]  @relation("CheckCreatedBy")
   checksApproved     InventoryCheck[]  @relation("CheckApprovedBy")
+  checksAssigned     InventoryCheck[]  @relation("CheckAssignedTo")
   disposalsRequested DisposalRequest[] @relation("DisposalRequestedBy")
   disposalsApproved  DisposalRequest[] @relation("DisposalApprovedBy")
   purchaseOrders     PurchaseOrder[]
@@ -296,6 +297,8 @@ model InventoryCheck {
   checkCode    String    @unique @map("check_code") @db.VarChar(50)
   checkType    String    @default("WAREHOUSE") @map("check_type") @db.VarChar(20)
   scopeNote    String?   @map("scope_note") @db.VarChar(255)
+  scheduledAt  DateTime? @map("scheduled_at")
+  assignedToId Int?      @map("assigned_to_id")
   status       String    @default("IN_PROGRESS") @db.VarChar(30)
   snapshotAt   DateTime  @map("snapshot_at")
   createdBy    Int       @map("created_by")
@@ -306,6 +309,7 @@ model InventoryCheck {
 
   creator       User                   @relation("CheckCreatedBy", fields: [createdBy], references: [id])
   approver      User?                  @relation("CheckApprovedBy", fields: [approvedBy], references: [id])
+  assignee      User?                  @relation("CheckAssignedTo", fields: [assignedToId], references: [id])
   details       InventoryCheckDetail[]
   lockedBatches Batch[]                @relation("LockedBatches")
 

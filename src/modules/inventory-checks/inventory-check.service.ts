@@ -19,6 +19,15 @@ async function generateCheckCode(): Promise<string> {
 }
 
 export class InventoryCheckService {
+  async getCheckForExport(checkCode: string) {
+    const check = await prisma.inventoryCheck.findUnique({
+      where: { checkCode },
+      include: { details: { orderBy: { id: "asc" } } },
+    });
+    if (!check) throw new AppError(404, "STK_CHECK_NOT_FOUND", "Không tìm thấy phiếu kiểm kho");
+    return check;
+  }
+
   // ───────── UC-STK-04: Lập phiếu kiểm kho ─────────
   async createInventoryCheck(input: CreateInventoryCheckInput, ctx: AuditContext) {
     // Kiểm tra xem có phiếu kiểm cùng scope đang IN_PROGRESS không
@@ -31,6 +40,15 @@ export class InventoryCheckService {
 
     const checkCode = await generateCheckCode();
     const snapshotAt = new Date();
+    if (input.assignedToId) {
+      const assignee = await prisma.user.findUnique({
+        where: { id: input.assignedToId },
+        select: { id: true, status: true },
+      });
+      if (!assignee || assignee.status !== "ACTIVE") {
+        throw new AppError(422, "STK_CHECK_ASSIGNEE_INVALID", "Người được giao kiểm kê không hợp lệ");
+      }
+    }
 
     let detailRows: Array<{ batchId: number | null; productId: number | null; snapshotQty: number }>;
     let lockedBatchIds: number[] = [];
@@ -73,6 +91,8 @@ export class InventoryCheckService {
           checkCode,
           checkType: input.checkType,
           scopeNote: input.scope,
+          scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
+          assignedToId: input.assignedToId ?? null,
           status: "IN_PROGRESS",
           snapshotAt,
           createdBy: ctx.userId,

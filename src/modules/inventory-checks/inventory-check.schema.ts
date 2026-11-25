@@ -8,6 +8,8 @@ export const checkCodeParamSchema = z.object({
 export const createInventoryCheckSchema = z.object({
   scope: z.string().trim().min(1, "Phạm vi kiểm kho là bắt buộc").max(100),
   checkType: z.enum(["WAREHOUSE", "DISPLAY"]).default("WAREHOUSE"),
+  scheduledAt: z.string().datetime().optional().nullable(),
+  assignedToId: z.number().int().positive().optional().nullable(),
 });
 
 export const submitInventoryCheckSchema = z.object({

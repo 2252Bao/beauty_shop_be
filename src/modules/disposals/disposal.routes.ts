@@ -13,6 +13,7 @@ const canCreate = requirePermission("INVENTORY_DISPOSAL");
 const canApprove = requireRoles("STORE_MANAGER", "ADMIN");
 
 router.post("/", canCreate, (req, res, next) => controller.create(req, res, next));
+router.get("/:disposalCode/export", canCreate, (req, res, next) => controller.export(req, res, next));
 router.post("/:disposalCode/approve", canApprove, (req, res, next) => controller.approve(req, res, next));
 
 export default router;

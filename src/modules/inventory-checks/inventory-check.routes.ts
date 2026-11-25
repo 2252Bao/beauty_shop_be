@@ -16,7 +16,9 @@ const canApprove = requirePermission("INVENTORY_APPROVE");
 
 router.post("/", canCreate, (req, res, next) => controller.create(req, res, next));
 router.post("/:checkCode/count", canCreate, (req, res, next) => controller.submitCount(req, res, next));
+router.post("/:checkCode/complete", canCreate, (req, res, next) => controller.complete(req, res, next));
 router.post("/:checkCode/approve", canApprove, (req, res, next) => controller.approve(req, res, next));
+router.get("/:checkCode/export", canCreate, (req, res, next) => controller.export(req, res, next));
 router.get("/display-stock", canCreate, (req, res, next) => displayStockController.list(req, res, next));
 router.put("/display-stock/:batchId", canCreate, (req, res, next) => displayStockController.update(req, res, next));
 

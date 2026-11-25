@@ -9,6 +9,7 @@ import {
   updateReturnPolicySchema,
 } from "./return.schema";
 import { ReturnService } from "./return.service";
+import { sendXlsx, toXlsxBuffer } from "../../utils/xlsx";
 
 const returnService = new ReturnService();
 
@@ -30,6 +31,35 @@ export class ReturnController {
       return res.status(200).json({ success: true, message: "Lấy danh sách phiếu đổi trả thành công", data });
     } catch (error) {
       return next(error);
+    }
+  }
+
+  async export(req: Request, res: Response, next: NextFunction) {
+    try {
+      const base = refundListQuerySchema.parse({ ...req.query, page: 1, pageSize: 100 });
+      const items: Array<Awaited<ReturnType<typeof returnService.list>>["items"][number]> = [];
+      let page = 1;
+      while (true) {
+        const result = await returnService.list({ ...base, page, pageSize: 100 });
+        items.push(...result.items);
+        if (items.length >= result.totalItems || result.items.length === 0) break;
+        page += 1;
+      }
+      const rows = items.map((item) => ({
+        "Mã phiếu đổi trả": item.returnCode,
+        "Mã đơn gốc": item.originalOrderCode,
+        "Tên khách hàng": item.customer?.fullName ?? "",
+        "Số điện thoại": item.customer?.phoneNumber ?? "",
+        "Lý do": item.returnReason,
+        "Tổng hoàn": item.totalRefundAmount,
+        "Tín dụng đổi hàng": item.exchangeCreditAmount,
+        "Số tiền còn hoàn": item.refundBalance,
+        "Trạng thái": item.status,
+        "Ngày tạo": item.createdAt,
+      }));
+      return sendXlsx(res as never, toXlsxBuffer("DoiTra", rows), "lich-su-doi-tra.xlsx");
+    } catch (error) {
+      next(error);
     }
   }
 

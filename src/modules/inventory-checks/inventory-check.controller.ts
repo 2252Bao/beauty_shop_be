@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { InventoryCheckService } from "./inventory-check.service";
 import { checkCodeParamSchema, createInventoryCheckSchema, submitInventoryCheckSchema } from "./inventory-check.schema";
+import { sendXlsx, toXlsxBuffer } from "../../utils/xlsx";
 
 const service = new InventoryCheckService();
 
@@ -33,6 +34,36 @@ export class InventoryCheckController {
       const { checkCode } = checkCodeParamSchema.parse(req.params);
       const result = await service.approveInventoryCheck(checkCode, ctxOf(req));
       return res.status(200).json({ success: true, message: "Duyệt điều chỉnh thành công", data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async complete(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { checkCode } = checkCodeParamSchema.parse(req.params);
+      const result = await service.approveInventoryCheck(checkCode, ctxOf(req));
+      return res.status(200).json({ success: true, message: "Hoàn tất kiểm kê không cần duyệt thành công", data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async export(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { checkCode } = checkCodeParamSchema.parse(req.params);
+      const check = await service.getCheckForExport(checkCode);
+      const rows = check.details.map((detail) => ({
+        "Mã phiếu": check.checkCode,
+        "Loại kiểm kê": check.checkType,
+        "Batch ID": detail.batchId ?? "",
+        "Product ID": detail.productId ?? "",
+        "Tồn snapshot": detail.snapshotQty,
+        "Số lượng kiểm": detail.countedQty ?? "",
+        "Chênh lệch": detail.differenceQty ?? "",
+        "Ghi chú": detail.note ?? "",
+      }));
+      return sendXlsx(res as never, toXlsxBuffer("KiemKe", rows), `kiem-ke-${check.checkCode}.xlsx`);
     } catch (error) {
       next(error);
     }

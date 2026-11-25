@@ -83,7 +83,7 @@ export const comparisonQuerySchema = z.object({
 );
 
 export const reportExportQuerySchema = reportDateQuerySchema.extend({
-  format: z.enum(["XLSX", "PDF"]),
+  format: z.literal("XLSX"),
   period: periodSchema.optional(),
 });
 

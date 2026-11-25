@@ -116,14 +116,7 @@ export class ContractReportController {
         return res.status(200).send(buffer);
       }
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `attachment; filename="bao-cao-${reportType}.pdf"`);
-      const doc = new PDFDocument();
-      doc.pipe(res);
-      doc.fontSize(16).text(`Bao cao ${reportType}`, { align: "center" });
-      doc.moveDown();
-      doc.fontSize(10).text(JSON.stringify(data, null, 2), { lineGap: 2 });
-      doc.end();
+      throw validationError("REP_EXPORT_FORMAT_NOT_SUPPORTED", "Chỉ hỗ trợ export XLSX");
     } catch (error) {
       return next(error instanceof ZodError
         ? validationError("COMMON_VALIDATION_FAILED", "Thiếu hoặc sai dữ liệu export")
