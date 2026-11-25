@@ -42,7 +42,7 @@ export class InventoryService {
           sku: true,
           productName: true,
           unit: true,
-          batches: { select: { expDate: true, onHandQty: true, blockedQty: true, lockedByCheckId: true } },
+          batches: { select: { expDate: true, onHandQty: true, warehouseQuantity: true, blockedQty: true, lockedByCheckId: true } },
         },
         orderBy: { productName: "asc" },
         skip: (page - 1) * pageSize,

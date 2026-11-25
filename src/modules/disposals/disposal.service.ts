@@ -111,10 +111,16 @@ export class DisposalService {
 
       for (const detail of disposal.details) {
         // Trừ on_hand_qty và giải phóng blocked_qty
+        const current = await tx.batch.findUnique({ where: { id: detail.batchId } });
+        if (!current) throw new AppError(404, "STK_BATCH_NOT_FOUND", "Không tìm thấy lô xuất hủy");
+        if (current.warehouseQuantity < detail.quantity) {
+          throw new AppError(422, "STK_DISPOSAL_LOCATION_INVALID", "Xuất hủy không được lấy vượt quá tồn kho");
+        }
         const batch = await tx.batch.update({
           where: { id: detail.batchId },
           data: {
             onHandQty: { decrement: detail.quantity },
+            warehouseQuantity: { decrement: detail.quantity },
             blockedQty: { decrement: detail.blockedAddedQty },
           },
         });

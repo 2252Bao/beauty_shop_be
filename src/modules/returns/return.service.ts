@@ -98,7 +98,7 @@ export class ReturnService {
         customerCode: order.customer?.customerCode ?? null,
         voucherCode: null,
         pointsUsed: 0,
-        items: input.exchangeItems,
+        items: input.exchangeItems.map((item) => ({ ...item, sourceLocation: "DISPLAY" as const })),
       });
       const updatedCustomer = order.customer
         ? await tx.customer.findUnique({

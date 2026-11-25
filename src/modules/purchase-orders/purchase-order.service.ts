@@ -364,6 +364,7 @@ export class PurchaseOrderService {
         where: { id: existing.id },
         data: {
           onHandQty: { increment: line.quantity },
+          warehouseQuantity: { increment: line.quantity },
           costPrice: avgCost,
           ...(existing.mfgDate === null && line.mfgDate ? { mfgDate: line.mfgDate } : {}),
         },
@@ -380,6 +381,7 @@ export class PurchaseOrderService {
             expDate: line.expDate,
             costPrice: line.unitCost,
             onHandQty: line.quantity,
+            warehouseQuantity: line.quantity,
             blockedQty: 0,
           },
         });

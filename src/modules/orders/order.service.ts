@@ -17,6 +17,7 @@ type BatchAllocation = {
   expDate: Date;
   quantity: number;
   costPrice: Prisma.Decimal;
+  sourceLocation: "DISPLAY" | "WAREHOUSE";
 };
 
 type PricedLine = {
@@ -231,6 +232,7 @@ export class OrderService {
             productId: line.product.id,
             batchId: line.batch.batchId,
             quantity: line.batch.quantity,
+            sourceLocation: line.batch.sourceLocation,
             unitPrice: line.product.retailPrice,
             costPrice: line.batch.costPrice,
             taxRate: line.product.taxRate,
@@ -249,6 +251,7 @@ export class OrderService {
           batchId: line.batch.batchId,
           lotCode: line.batch.lotCode,
           quantity: line.batch.quantity,
+          sourceLocation: line.batch.sourceLocation,
           unitPrice: line.product.retailPrice.toNumber(),
           lineDiscount: line.lineDiscount.toNumber(),
           tierDiscount: line.tierDiscount.toNumber(),
@@ -439,31 +442,42 @@ export class OrderService {
         }
       }
 
-      const quantitiesByBatch = new Map<number, number>();
+      const quantitiesByLocation = new Map<string, { batchId: number; quantity: number; sourceLocation: "DISPLAY" | "WAREHOUSE" }>();
       for (const detail of order.orderDetails) {
-        quantitiesByBatch.set(
-          detail.batchId,
-          (quantitiesByBatch.get(detail.batchId) ?? 0) + detail.quantity,
-        );
+        const sourceLocation = detail.sourceLocation as "DISPLAY" | "WAREHOUSE";
+        const key = `${detail.batchId}:${sourceLocation}`;
+        const existing = quantitiesByLocation.get(key);
+        quantitiesByLocation.set(key, {
+          batchId: detail.batchId,
+          quantity: (existing?.quantity ?? 0) + detail.quantity,
+          sourceLocation,
+        });
       }
 
-      for (const [batchId, quantity] of quantitiesByBatch) {
-        const updatedBatches = await tx.$queryRaw<Array<{ on_hand_qty: number }>>`
-          UPDATE "BATCHES"
-          SET "on_hand_qty" = "on_hand_qty" - ${quantity}
-          WHERE "batch_id" = ${batchId}
-            AND "on_hand_qty" - "blocked_qty" >= ${quantity}
-            AND "locked_by_check_id" IS NULL
-            AND "exp_date" >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-          RETURNING "on_hand_qty"
-        `;
+      for (const { batchId, quantity, sourceLocation } of quantitiesByLocation.values()) {
+        const updatedBatches = sourceLocation === "WAREHOUSE"
+          ? await tx.$queryRaw<Array<{ on_hand_qty: number }>>`
+            UPDATE "BATCHES"
+            SET "on_hand_qty" = "on_hand_qty" - ${quantity},
+                "warehouse_quantity" = "warehouse_quantity" - ${quantity}
+            WHERE "batch_id" = ${batchId}
+              AND "warehouse_quantity" - "blocked_qty" >= ${quantity}
+              AND "locked_by_check_id" IS NULL
+              AND "exp_date" >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            RETURNING "on_hand_qty"
+          `
+          : await tx.$queryRaw<Array<{ on_hand_qty: number }>>`
+            UPDATE "BATCHES"
+            SET "on_hand_qty" = "on_hand_qty" - ${quantity}
+            WHERE "batch_id" = ${batchId}
+              AND ("on_hand_qty" - "warehouse_quantity") - "blocked_qty" >= ${quantity}
+              AND "locked_by_check_id" IS NULL
+              AND "exp_date" >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            RETURNING "on_hand_qty"
+          `;
         if (updatedBatches.length !== 1) {
           throw serviceError(409, "STK_BATCH_CONFLICT", "Lô hàng vừa bị khóa kiểm kho hoặc hết tồn");
         }
-        await tx.displayStock.updateMany({
-          where: { batchId, quantity: { gt: updatedBatches[0].on_hand_qty } },
-          data: { quantity: updatedBatches[0].on_hand_qty },
-        });
 
         await tx.stockMovement.create({
           data: {
@@ -566,15 +580,18 @@ export class OrderService {
   }
 
   async calculateCart(db: DbClient, input: CalculateOrderInput) {
-    const mergedItems = new Map<string, number>();
+    const mergedItems = new Map<string, { sku: string; quantity: number; sourceLocation: "DISPLAY" | "WAREHOUSE" }>();
     for (const item of input.items) {
-      const mergedQuantity = (mergedItems.get(item.sku) ?? 0) + item.quantity;
+      const sourceLocation = item.sourceLocation;
+      const key = `${item.sku}|${sourceLocation}`;
+      const existing = mergedItems.get(key);
+      const mergedQuantity = (existing?.quantity ?? 0) + item.quantity;
       if (mergedQuantity > 2147483647) {
         throw serviceError(422, "POS_QUANTITY_INVALID", "Số lượng sản phẩm không hợp lệ");
       }
-      mergedItems.set(item.sku, mergedQuantity);
+      mergedItems.set(key, { sku: item.sku, quantity: mergedQuantity, sourceLocation });
     }
-    const skus = [...mergedItems.keys()];
+    const skus = [...new Set([...mergedItems.values()].map((item) => item.sku))];
     const today = startOfBusinessDay(new Date());
     const products = await db.product.findMany({
       where: { sku: { in: skus } },
@@ -588,7 +605,8 @@ export class OrderService {
     const productBySku = new Map(products.map((product) => [product.sku, product]));
     const pricedLines: PricedLine[] = [];
 
-    for (const [sku, quantity] of mergedItems) {
+    for (const item of mergedItems.values()) {
+      const { sku, quantity, sourceLocation } = item;
       const product = productBySku.get(sku);
       if (!product || !product.isSellable || product.status !== "ACTIVE") {
         throw serviceError(
@@ -601,7 +619,10 @@ export class OrderService {
       let remaining = quantity;
       const batches: BatchAllocation[] = [];
       for (const batch of product.batches) {
-        const available = batch.onHandQty - batch.blockedQty;
+        const displayQuantity = batch.onHandQty - batch.warehouseQuantity;
+        const available = sourceLocation === "WAREHOUSE"
+          ? batch.warehouseQuantity - batch.blockedQty
+          : displayQuantity - batch.blockedQty;
         if (available <= 0) continue;
         const allocated = Math.min(available, remaining);
         batches.push({
@@ -610,6 +631,7 @@ export class OrderService {
           expDate: batch.expDate,
           quantity: allocated,
           costPrice: batch.costPrice,
+          sourceLocation,
         });
         remaining -= allocated;
         if (remaining === 0) break;

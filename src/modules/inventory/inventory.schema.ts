@@ -40,3 +40,23 @@ export type ListStockQuery = z.infer<typeof listStockQuerySchema>;
 export type BatchesQuery = z.infer<typeof batchesQuerySchema>;
 export type MovementsQuery = z.infer<typeof movementsQuerySchema>;
 export type ExpiryAlertsQuery = z.infer<typeof expiryAlertsQuerySchema>;
+
+export const transferDirectionSchema = z.enum(["WAREHOUSE_TO_DISPLAY", "DISPLAY_TO_WAREHOUSE"]);
+
+export const transferItemSchema = z.object({
+  productId: z.number().int().positive(),
+  batchId: z.number().int().positive().optional(),
+  quantity: z.number().int().positive().max(2147483647),
+});
+
+export const createTransferSchema = z.object({
+  direction: transferDirectionSchema,
+  note: z.string().trim().max(255).optional(),
+  items: z.array(transferItemSchema).min(1).max(100),
+});
+
+export const suggestTransferQuerySchema = z.object({
+  productId: z.coerce.number().int().positive(),
+  quantity: z.coerce.number().int().positive(),
+  direction: transferDirectionSchema,
+});

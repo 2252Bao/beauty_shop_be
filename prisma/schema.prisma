@@ -13,49 +13,50 @@ generator client {
 // ==========================================
 
 model User {
-  id                 Int              @id @default(autoincrement()) @map("user_id")
-  employeeCode       String           @unique @map("employee_code") @db.VarChar(20)
-  username           String           @unique @db.VarChar(50)
-  email              String           @unique @db.VarChar(100)
-  passwordHash       String           @map("password_hash") @db.VarChar(255)
-  fullName           String           @map("full_name") @db.VarChar(100)
-  phoneNumber        String           @map("phone_number") @db.VarChar(15)
-  status             String           @default("ACTIVE") @db.VarChar(20)
-  failedLoginCount   Int              @default(0) @map("failed_login_count")
-  lockedUntil        DateTime?        @map("locked_until")
-  mustChangePassword Boolean          @default(true) @map("must_change_password")
-  lastLoginAt        DateTime?        @map("last_login_at")
-  createdAt          DateTime         @default(now()) @map("created_at")
-  updatedAt          DateTime?        @updatedAt @map("updated_at")
+  id                 Int       @id @default(autoincrement()) @map("user_id")
+  employeeCode       String    @unique @map("employee_code") @db.VarChar(20)
+  username           String    @unique @db.VarChar(50)
+  email              String    @unique @db.VarChar(100)
+  passwordHash       String    @map("password_hash") @db.VarChar(255)
+  fullName           String    @map("full_name") @db.VarChar(100)
+  phoneNumber        String    @map("phone_number") @db.VarChar(15)
+  status             String    @default("ACTIVE") @db.VarChar(20)
+  failedLoginCount   Int       @default(0) @map("failed_login_count")
+  lockedUntil        DateTime? @map("locked_until")
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  lastLoginAt        DateTime? @map("last_login_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime? @updatedAt @map("updated_at")
 
   userRoles          UserRole[]
   auditLogs          AuditLog[]
   refreshTokens      RefreshToken[]
   settingsUpdated    SystemSetting[]
-  shiftsAsCashier    CashierShift[]   @relation("CashierUser")
-  shiftsHandover     CashierShift[]   @relation("HandoverUser")
+  shiftsAsCashier    CashierShift[]    @relation("CashierUser")
+  shiftsHandover     CashierShift[]    @relation("HandoverUser")
   shiftsClosed       CashierShift[]    @relation("ShiftClosedBy")
   cashMovements      CashMovement[]
   orders             Order[]
   returnOrders       ReturnOrder[]
   returnsApproved    ReturnOrder[]     @relation("ReturnApprovedBy")
   stockMovements     StockMovement[]
-  checksCreated      InventoryCheck[] @relation("CheckCreatedBy")
-  checksApproved     InventoryCheck[] @relation("CheckApprovedBy")
-  disposalsRequested DisposalRequest[]@relation("DisposalRequestedBy")
-  disposalsApproved  DisposalRequest[]@relation("DisposalApprovedBy")
+  checksCreated      InventoryCheck[]  @relation("CheckCreatedBy")
+  checksApproved     InventoryCheck[]  @relation("CheckApprovedBy")
+  disposalsRequested DisposalRequest[] @relation("DisposalRequestedBy")
+  disposalsApproved  DisposalRequest[] @relation("DisposalApprovedBy")
   purchaseOrders     PurchaseOrder[]
   promotionsCreated  Promotion[]
+  transferNotes      TransferNote[]    @relation("TransferCreatedBy")
 
   @@map("USERS")
 }
 
 model Role {
-  id              Int              @id @default(autoincrement()) @map("role_id")
-  roleCode        String           @unique @map("role_code") @db.VarChar(50)
-  roleName        String           @map("role_name") @db.VarChar(100)
-  description     String?          @db.VarChar(255)
-  isSystem        Boolean          @default(false) @map("is_system")
+  id          Int     @id @default(autoincrement()) @map("role_id")
+  roleCode    String  @unique @map("role_code") @db.VarChar(50)
+  roleName    String  @map("role_name") @db.VarChar(100)
+  description String? @db.VarChar(255)
+  isSystem    Boolean @default(false) @map("is_system")
 
   userRoles       UserRole[]
   rolePermissions RolePermission[]
@@ -64,11 +65,11 @@ model Role {
 }
 
 model Permission {
-  id              Int              @id @default(autoincrement()) @map("permission_id")
-  permissionCode  String           @unique @map("permission_code") @db.VarChar(100)
-  permissionName  String           @map("permission_name") @db.VarChar(100)
-  module          String           @db.VarChar(50)
-  description     String?          @db.VarChar(255)
+  id             Int     @id @default(autoincrement()) @map("permission_id")
+  permissionCode String  @unique @map("permission_code") @db.VarChar(100)
+  permissionName String  @map("permission_name") @db.VarChar(100)
+  module         String  @db.VarChar(50)
+  description    String? @db.VarChar(255)
 
   rolePermissions RolePermission[]
 
@@ -76,22 +77,22 @@ model Permission {
 }
 
 model UserRole {
-  userId Int  @map("user_id")
-  roleId Int  @map("role_id")
+  userId Int @map("user_id")
+  roleId Int @map("role_id")
 
-  user   User @relation(fields: [userId], references: [id])
-  role   Role @relation(fields: [roleId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+  role Role @relation(fields: [roleId], references: [id])
 
   @@id([userId, roleId])
   @@map("USER_ROLES")
 }
 
 model RolePermission {
-  roleId       Int        @map("role_id")
-  permissionId Int        @map("permission_id")
+  roleId       Int @map("role_id")
+  permissionId Int @map("permission_id")
 
-  role         Role       @relation(fields: [roleId], references: [id])
-  permission   Permission @relation(fields: [permissionId], references: [id])
+  role       Role       @relation(fields: [roleId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
 
   @@id([roleId, permissionId])
   @@map("ROLE_PERMISSIONS")
@@ -108,7 +109,7 @@ model AuditLog {
   details    String?  @db.Text
   createdAt  DateTime @default(now()) @map("created_at")
 
-  user       User?    @relation(fields: [userId], references: [id])
+  user User? @relation(fields: [userId], references: [id])
 
   @@index([entityType, entityId])
   @@index([createdAt])
@@ -122,7 +123,7 @@ model SystemSetting {
   updatedBy    Int?      @map("updated_by")
   updatedAt    DateTime? @updatedAt @map("updated_at")
 
-  user         User?     @relation(fields: [updatedBy], references: [id])
+  user User? @relation(fields: [updatedBy], references: [id])
 
   @@map("SYSTEM_SETTINGS")
 }
@@ -134,7 +135,7 @@ model RefreshToken {
   expiresAt DateTime  @map("expires_at")
   revokedAt DateTime? @map("revoked_at")
 
-  user      User      @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id])
 
   @@map("REFRESH_TOKENS")
 }
@@ -144,11 +145,11 @@ model RefreshToken {
 // ==========================================
 
 model Category {
-  id                  Int                  @id @default(autoincrement()) @map("category_id")
-  categoryCode        String               @unique @map("category_code") @db.VarChar(50)
-  categoryName        String               @map("category_name") @db.VarChar(100)
-  description         String?              @db.VarChar(255)
-  status              String               @default("ACTIVE") @db.VarChar(20)
+  id           Int     @id @default(autoincrement()) @map("category_id")
+  categoryCode String  @unique @map("category_code") @db.VarChar(50)
+  categoryName String  @map("category_name") @db.VarChar(100)
+  description  String? @db.VarChar(255)
+  status       String  @default("ACTIVE") @db.VarChar(20)
 
   products            Product[]
   promotionCategories PromotionCategory[]
@@ -157,11 +158,11 @@ model Category {
 }
 
 model Brand {
-  id              Int              @id @default(autoincrement()) @map("brand_id")
-  brandCode       String           @unique @map("brand_code") @db.VarChar(50)
-  brandName       String           @map("brand_name") @db.VarChar(100)
-  description     String?          @db.VarChar(255)
-  status          String           @default("ACTIVE") @db.VarChar(20)
+  id          Int     @id @default(autoincrement()) @map("brand_id")
+  brandCode   String  @unique @map("brand_code") @db.VarChar(50)
+  brandName   String  @map("brand_name") @db.VarChar(100)
+  description String? @db.VarChar(255)
+  status      String  @default("ACTIVE") @db.VarChar(20)
 
   products        Product[]
   promotionBrands PromotionBrand[]
@@ -170,46 +171,49 @@ model Brand {
 }
 
 model Product {
-  id                   Int                    @id @default(autoincrement()) @map("product_id")
-  sku                  String                 @unique @db.VarChar(50)
-  barcode              String?                @unique @db.VarChar(50)
-  productName          String                 @map("product_name") @db.VarChar(255)
-  categoryId           Int                    @map("category_id")
-  brandId              Int                    @map("brand_id")
-  unit                 String                 @default("Chai") @db.VarChar(20)
-  volume               String?                @db.VarChar(30)
-  skinType             String?                @map("skin_type") @db.VarChar(50)
-  retailPrice          Decimal                @map("retail_price") @db.Decimal(12, 2)
-  taxRate              Decimal                @default(0.10) @map("tax_rate") @db.Decimal(4, 2)
-  minStockAlert        Int                    @default(5) @map("min_stock_alert")
-  description          String?                @db.Text
-  imageUrl             String?                @map("image_url") @db.VarChar(255)
-  isSellable           Boolean                @default(true) @map("is_sellable")
-  status               String                 @default("ACTIVE") @db.VarChar(20)
-  createdAt            DateTime               @default(now()) @map("created_at")
-  updatedAt            DateTime?              @updatedAt @map("updated_at")
+  id            Int       @id @default(autoincrement()) @map("product_id")
+  sku           String    @unique @db.VarChar(50)
+  barcode       String?   @unique @db.VarChar(50)
+  productName   String    @map("product_name") @db.VarChar(255)
+  categoryId    Int       @map("category_id")
+  brandId       Int       @map("brand_id")
+  unit          String    @default("Chai") @db.VarChar(20)
+  volume        String?   @db.VarChar(30)
+  skinType      String?   @map("skin_type") @db.VarChar(50)
+  retailPrice   Decimal   @map("retail_price") @db.Decimal(12, 2)
+  taxRate       Decimal   @default(0.10) @map("tax_rate") @db.Decimal(4, 2)
+  minStockAlert Int       @default(5) @map("min_stock_alert")
+  description   String?   @db.Text
+  imageUrl      String?   @map("image_url") @db.VarChar(255)
+  isSellable    Boolean   @default(true) @map("is_sellable")
+  status        String    @default("ACTIVE") @db.VarChar(20)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime? @updatedAt @map("updated_at")
 
-  category             Category               @relation(fields: [categoryId], references: [id])
-  brand                Brand                  @relation(fields: [brandId], references: [id])
-  batches              Batch[]
-  purchaseOrderDetails PurchaseOrderDetail[]
-  orderDetails         OrderDetail[]
-  promotionItems       PromotionItem[]
+  category              Category               @relation(fields: [categoryId], references: [id])
+  brand                 Brand                  @relation(fields: [brandId], references: [id])
+  batches               Batch[]
+  purchaseOrderDetails  PurchaseOrderDetail[]
+  orderDetails          OrderDetail[]
+  promotionItems        PromotionItem[]
+  transferNoteItems     TransferNoteItem[]
+  inventoryCheckDetails InventoryCheckDetail[]
 
   @@map("PRODUCTS")
 }
 
 model Batch {
-  id                   Int                    @id @default(autoincrement()) @map("batch_id")
-  productId            Int                    @map("product_id")
-  lotCode              String                 @map("lot_code") @db.VarChar(50)
-  mfgDate              DateTime?              @map("mfg_date") @db.Date
-  expDate              DateTime               @map("exp_date") @db.Date
-  costPrice            Decimal                @map("cost_price") @db.Decimal(12, 2)
-  onHandQty            Int                    @default(0) @map("on_hand_qty")
-  blockedQty           Int                    @default(0) @map("blocked_qty")
-  lockedByCheckId      Int?                   @map("locked_by_check_id")
-  createdAt            DateTime               @default(now()) @map("created_at")
+  id                Int       @id @default(autoincrement()) @map("batch_id")
+  productId         Int       @map("product_id")
+  lotCode           String    @map("lot_code") @db.VarChar(50)
+  mfgDate           DateTime? @map("mfg_date") @db.Date
+  expDate           DateTime  @map("exp_date") @db.Date
+  costPrice         Decimal   @map("cost_price") @db.Decimal(12, 2)
+  onHandQty         Int       @default(0) @map("on_hand_qty")
+  warehouseQuantity Int       @default(0) @map("warehouse_quantity")
+  blockedQty        Int       @default(0) @map("blocked_qty")
+  lockedByCheckId   Int?      @map("locked_by_check_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
 
   product              Product                @relation(fields: [productId], references: [id])
   lockedByCheck        InventoryCheck?        @relation("LockedBatches", fields: [lockedByCheckId], references: [id])
@@ -219,6 +223,7 @@ model Batch {
   purchaseOrderDetails PurchaseOrderDetail[]
   orderDetails         OrderDetail[]
   returnOrderDetails   ReturnOrderDetail[]
+  transferNoteItems    TransferNoteItem[]
   displayStock         DisplayStock?
 
   @@unique([productId, lotCode])
@@ -248,81 +253,114 @@ model StockMovement {
   createdBy      Int?     @map("created_by")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  batch          Batch    @relation(fields: [batchId], references: [id])
-  user           User?    @relation(fields: [createdBy], references: [id])
+  batch Batch @relation(fields: [batchId], references: [id])
+  user  User? @relation(fields: [createdBy], references: [id])
 
   @@index([batchId, createdAt])
   @@index([referenceType, referenceId])
   @@map("STOCK_MOVEMENTS")
 }
 
-model InventoryCheck {
-  id           Int                    @id @default(autoincrement()) @map("check_id")
-  checkCode    String                 @unique @map("check_code") @db.VarChar(50)
-  scopeNote    String?                @map("scope_note") @db.VarChar(255)
-  status       String                 @default("IN_PROGRESS") @db.VarChar(30)
-  snapshotAt   DateTime               @map("snapshot_at")
-  createdBy    Int                    @map("created_by")
-  submittedAt  DateTime?              @map("submitted_at")
-  approvedBy   Int?                   @map("approved_by")
-  approvedAt   DateTime?              @map("approved_at")
-  rejectReason String?                @map("reject_reason") @db.Text
+model TransferNote {
+  id           Int      @id @default(autoincrement()) @map("transfer_note_id")
+  transferCode String   @unique @map("transfer_code") @db.VarChar(50)
+  direction    String   @map("direction") @db.VarChar(30)
+  status       String   @default("COMPLETED") @db.VarChar(30)
+  note         String?  @map("note") @db.VarChar(255)
+  createdBy    Int      @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  creator      User                   @relation("CheckCreatedBy", fields: [createdBy], references: [id])
-  approver     User?                  @relation("CheckApprovedBy", fields: [approvedBy], references: [id])
-  details      InventoryCheckDetail[]
-  lockedBatches Batch[]               @relation("LockedBatches")
+  creator User               @relation("TransferCreatedBy", fields: [createdBy], references: [id])
+  items   TransferNoteItem[]
+
+  @@map("TRANSFER_NOTES")
+}
+
+model TransferNoteItem {
+  id             Int @id @default(autoincrement()) @map("transfer_note_item_id")
+  transferNoteId Int @map("transfer_note_id")
+  productId      Int @map("product_id")
+  batchId        Int @map("batch_id")
+  quantity       Int
+
+  transferNote TransferNote @relation(fields: [transferNoteId], references: [id], onDelete: Cascade)
+  product      Product      @relation(fields: [productId], references: [id])
+  batch        Batch        @relation(fields: [batchId], references: [id])
+
+  @@index([transferNoteId])
+  @@map("TRANSFER_NOTE_ITEMS")
+}
+
+model InventoryCheck {
+  id           Int       @id @default(autoincrement()) @map("check_id")
+  checkCode    String    @unique @map("check_code") @db.VarChar(50)
+  checkType    String    @default("WAREHOUSE") @map("check_type") @db.VarChar(20)
+  scopeNote    String?   @map("scope_note") @db.VarChar(255)
+  status       String    @default("IN_PROGRESS") @db.VarChar(30)
+  snapshotAt   DateTime  @map("snapshot_at")
+  createdBy    Int       @map("created_by")
+  submittedAt  DateTime? @map("submitted_at")
+  approvedBy   Int?      @map("approved_by")
+  approvedAt   DateTime? @map("approved_at")
+  rejectReason String?   @map("reject_reason") @db.Text
+
+  creator       User                   @relation("CheckCreatedBy", fields: [createdBy], references: [id])
+  approver      User?                  @relation("CheckApprovedBy", fields: [approvedBy], references: [id])
+  details       InventoryCheckDetail[]
+  lockedBatches Batch[]                @relation("LockedBatches")
 
   @@map("INVENTORY_CHECKS")
 }
 
 model InventoryCheckDetail {
-  id            Int            @id @default(autoincrement()) @map("check_detail_id")
-  checkId       Int            @map("check_id")
-  batchId       Int            @map("batch_id")
-  snapshotQty   Int            @map("snapshot_qty")
-  countedQty    Int?           @map("counted_qty")
-  differenceQty Int?           @map("difference_qty")
-  note          String?        @db.VarChar(255)
+  id            Int     @id @default(autoincrement()) @map("check_detail_id")
+  checkId       Int     @map("check_id")
+  batchId       Int?    @map("batch_id")
+  productId     Int?    @map("product_id")
+  snapshotQty   Int     @map("snapshot_qty")
+  countedQty    Int?    @map("counted_qty")
+  differenceQty Int?    @map("difference_qty")
+  note          String? @db.VarChar(255)
 
-  check         InventoryCheck @relation(fields: [checkId], references: [id])
-  batch         Batch          @relation(fields: [batchId], references: [id])
+  check   InventoryCheck @relation(fields: [checkId], references: [id])
+  batch   Batch?         @relation(fields: [batchId], references: [id])
+  product Product?       @relation(fields: [productId], references: [id])
 
   @@unique([checkId, batchId])
   @@map("INVENTORY_CHECK_DETAILS")
 }
 
 model DisposalRequest {
-  id           Int              @id @default(autoincrement()) @map("disposal_id")
-  disposalCode String           @unique @map("disposal_code") @db.VarChar(50)
-  issueType    String           @default("DESTROY") @map("issue_type") @db.VarChar(30)
-  reasonCode   String           @map("reason_code") @db.VarChar(30)
-  status       String           @default("WAITING_APPROVAL") @db.VarChar(30)
-  reason       String           @db.Text
-  requestedBy  Int              @map("requested_by")
-  createdAt    DateTime         @default(now()) @map("created_at")
-  approvedBy   Int?             @map("approved_by")
-  approvedAt   DateTime?        @map("approved_at")
-  rejectReason String?          @map("reject_reason") @db.Text
+  id           Int       @id @default(autoincrement()) @map("disposal_id")
+  disposalCode String    @unique @map("disposal_code") @db.VarChar(50)
+  issueType    String    @default("DESTROY") @map("issue_type") @db.VarChar(30)
+  reasonCode   String    @map("reason_code") @db.VarChar(30)
+  status       String    @default("WAITING_APPROVAL") @db.VarChar(30)
+  reason       String    @db.Text
+  requestedBy  Int       @map("requested_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  approvedBy   Int?      @map("approved_by")
+  approvedAt   DateTime? @map("approved_at")
+  rejectReason String?   @map("reject_reason") @db.Text
 
-  requester    User             @relation("DisposalRequestedBy", fields: [requestedBy], references: [id])
-  approver     User?            @relation("DisposalApprovedBy", fields: [approvedBy], references: [id])
-  details      DisposalDetail[]
+  requester User             @relation("DisposalRequestedBy", fields: [requestedBy], references: [id])
+  approver  User?            @relation("DisposalApprovedBy", fields: [approvedBy], references: [id])
+  details   DisposalDetail[]
 
   @@map("DISPOSAL_REQUESTS")
 }
 
 model DisposalDetail {
-  id              Int             @id @default(autoincrement()) @map("disposal_detail_id")
-  disposalId      Int             @map("disposal_id")
-  batchId         Int             @map("batch_id")
+  id              Int      @id @default(autoincrement()) @map("disposal_detail_id")
+  disposalId      Int      @map("disposal_id")
+  batchId         Int      @map("batch_id")
   quantity        Int
-  blockedAddedQty Int             @default(0) @map("blocked_added_qty")
-  unitCost        Decimal?        @map("unit_cost") @db.Decimal(12, 2)
-  itemReason      String?         @map("item_reason") @db.VarChar(255)
+  blockedAddedQty Int      @default(0) @map("blocked_added_qty")
+  unitCost        Decimal? @map("unit_cost") @db.Decimal(12, 2)
+  itemReason      String?  @map("item_reason") @db.VarChar(255)
 
-  disposal        DisposalRequest @relation(fields: [disposalId], references: [id])
-  batch           Batch           @relation(fields: [batchId], references: [id])
+  disposal DisposalRequest @relation(fields: [disposalId], references: [id])
+  batch    Batch           @relation(fields: [batchId], references: [id])
 
   @@map("DISPOSAL_DETAILS")
 }
@@ -332,18 +370,18 @@ model DisposalDetail {
 // ==========================================
 
 model Supplier {
-  id            Int             @id @default(autoincrement()) @map("supplier_id")
-  supplierCode  String          @unique @map("supplier_code") @db.VarChar(50)
-  supplierName  String          @map("supplier_name") @db.VarChar(255)
-  taxCode       String?         @unique @map("tax_code") @db.VarChar(50)
-  phoneNumber   String          @unique @map("phone_number") @db.VarChar(15)
-  email         String?         @unique @db.VarChar(100)
-  address       String          @db.VarChar(255)
-  contactPerson String?         @map("contact_person") @db.VarChar(100)
-  note          String?         @db.Text
-  status        String          @default("ACTIVE") @db.VarChar(20)
-  createdAt     DateTime        @default(now()) @map("created_at")
-  updatedAt     DateTime?       @updatedAt @map("updated_at")
+  id            Int       @id @default(autoincrement()) @map("supplier_id")
+  supplierCode  String    @unique @map("supplier_code") @db.VarChar(50)
+  supplierName  String    @map("supplier_name") @db.VarChar(255)
+  taxCode       String?   @unique @map("tax_code") @db.VarChar(50)
+  phoneNumber   String    @unique @map("phone_number") @db.VarChar(15)
+  email         String?   @unique @db.VarChar(100)
+  address       String    @db.VarChar(255)
+  contactPerson String?   @map("contact_person") @db.VarChar(100)
+  note          String?   @db.Text
+  status        String    @default("ACTIVE") @db.VarChar(20)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime? @updatedAt @map("updated_at")
 
   purchaseOrders PurchaseOrder[]
 
@@ -351,39 +389,39 @@ model Supplier {
 }
 
 model PurchaseOrder {
-  id                Int                   @id @default(autoincrement()) @map("po_id")
-  poCode            String                @unique @map("po_code") @db.VarChar(50)
-  supplierId        Int                   @map("supplier_id")
-  supplierInvoiceNo String?               @map("supplier_invoice_no") @db.VarChar(50)
-  totalAmount       Decimal               @default(0) @map("total_amount") @db.Decimal(14, 2)
-  status            String                @default("DRAFT") @db.VarChar(30)
-  note              String?               @db.Text
-  createdBy         Int                   @map("created_by")
-  createdAt         DateTime              @default(now()) @map("created_at")
-  confirmedAt       DateTime?             @map("confirmed_at")
+  id                Int       @id @default(autoincrement()) @map("po_id")
+  poCode            String    @unique @map("po_code") @db.VarChar(50)
+  supplierId        Int       @map("supplier_id")
+  supplierInvoiceNo String?   @map("supplier_invoice_no") @db.VarChar(50)
+  totalAmount       Decimal   @default(0) @map("total_amount") @db.Decimal(14, 2)
+  status            String    @default("DRAFT") @db.VarChar(30)
+  note              String?   @db.Text
+  createdBy         Int       @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  confirmedAt       DateTime? @map("confirmed_at")
 
-  supplier          Supplier              @relation(fields: [supplierId], references: [id])
-  creator           User                  @relation(fields: [createdBy], references: [id])
-  details           PurchaseOrderDetail[]
+  supplier Supplier              @relation(fields: [supplierId], references: [id])
+  creator  User                  @relation(fields: [createdBy], references: [id])
+  details  PurchaseOrderDetail[]
 
   @@map("PURCHASE_ORDERS")
 }
 
 model PurchaseOrderDetail {
-  id        Int           @id @default(autoincrement()) @map("po_detail_id")
-  poId      Int           @map("po_id")
-  productId Int           @map("product_id")
-  lotCode   String        @map("lot_code") @db.VarChar(50)
-  mfgDate   DateTime?     @map("mfg_date") @db.Date
-  expDate   DateTime      @map("exp_date") @db.Date
+  id        Int       @id @default(autoincrement()) @map("po_detail_id")
+  poId      Int       @map("po_id")
+  productId Int       @map("product_id")
+  lotCode   String    @map("lot_code") @db.VarChar(50)
+  mfgDate   DateTime? @map("mfg_date") @db.Date
+  expDate   DateTime  @map("exp_date") @db.Date
   quantity  Int
-  unitCost  Decimal       @map("unit_cost") @db.Decimal(12, 2)
-  lineTotal Decimal       @map("line_total") @db.Decimal(14, 2)
-  batchId   Int?          @map("batch_id")
+  unitCost  Decimal   @map("unit_cost") @db.Decimal(12, 2)
+  lineTotal Decimal   @map("line_total") @db.Decimal(14, 2)
+  batchId   Int?      @map("batch_id")
 
-  po        PurchaseOrder @relation(fields: [poId], references: [id])
-  product   Product       @relation(fields: [productId], references: [id])
-  batch     Batch?        @relation(fields: [batchId], references: [id])
+  po      PurchaseOrder @relation(fields: [poId], references: [id])
+  product Product       @relation(fields: [productId], references: [id])
+  batch   Batch?        @relation(fields: [batchId], references: [id])
 
   @@map("PURCHASE_ORDER_DETAILS")
 }
@@ -393,36 +431,36 @@ model PurchaseOrderDetail {
 // ==========================================
 
 model CustomerTier {
-  id           Int         @id @default(autoincrement()) @map("tier_id")
-  tierCode     String      @unique @map("tier_code") @db.VarChar(20)
-  tierName     String      @unique @map("tier_name") @db.VarChar(50)
-  minSpend     Decimal     @unique @map("min_spend") @db.Decimal(14, 2)
-  discountRate Decimal     @default(0) @map("discount_rate") @db.Decimal(4, 2)
+  id               Int     @id @default(autoincrement()) @map("tier_id")
+  tierCode         String  @unique @map("tier_code") @db.VarChar(20)
+  tierName         String  @unique @map("tier_name") @db.VarChar(50)
+  minSpend         Decimal @unique @map("min_spend") @db.Decimal(14, 2)
+  discountRate     Decimal @default(0) @map("discount_rate") @db.Decimal(4, 2)
   returnWindowDays Int     @default(3) @map("return_window_days")
 
-  customers    Customer[]
-  promotions   Promotion[]
+  customers  Customer[]
+  promotions Promotion[]
 
   @@map("CUSTOMER_TIERS")
 }
 
 model Customer {
-  id             Int            @id @default(autoincrement()) @map("customer_id")
-  customerCode   String         @unique @map("customer_code") @db.VarChar(50)
-  phoneNumber    String         @unique @map("phone_number") @db.VarChar(15)
-  fullName       String         @map("full_name") @db.VarChar(100)
-  email          String?        @db.VarChar(100)
-  dateOfBirth    DateTime?      @map("date_of_birth") @db.Date
-  gender         String?        @db.VarChar(10)
-  address        String?        @db.VarChar(255)
-  skinType       String?        @map("skin_type") @db.VarChar(50)
-  note           String?        @db.Text
-  tierId         Int            @map("tier_id")
-  rewardPoints   Int            @default(0) @map("reward_points")
-  totalSpent     Decimal        @default(0) @map("total_spent") @db.Decimal(14, 2)
-  status         String         @default("ACTIVE") @db.VarChar(20)
-  createdAt      DateTime       @default(now()) @map("created_at")
-  updatedAt      DateTime?      @updatedAt @map("updated_at")
+  id           Int       @id @default(autoincrement()) @map("customer_id")
+  customerCode String    @unique @map("customer_code") @db.VarChar(50)
+  phoneNumber  String    @unique @map("phone_number") @db.VarChar(15)
+  fullName     String    @map("full_name") @db.VarChar(100)
+  email        String?   @db.VarChar(100)
+  dateOfBirth  DateTime? @map("date_of_birth") @db.Date
+  gender       String?   @db.VarChar(10)
+  address      String?   @db.VarChar(255)
+  skinType     String?   @map("skin_type") @db.VarChar(50)
+  note         String?   @db.Text
+  tierId       Int       @map("tier_id")
+  rewardPoints Int       @default(0) @map("reward_points")
+  totalSpent   Decimal   @default(0) @map("total_spent") @db.Decimal(14, 2)
+  status       String    @default("ACTIVE") @db.VarChar(20)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime? @updatedAt @map("updated_at")
 
   tier           CustomerTier   @relation(fields: [tierId], references: [id])
   pointHistories PointHistory[]
@@ -433,110 +471,110 @@ model Customer {
 }
 
 model PointHistory {
-  id            BigInt       @id @default(autoincrement()) @map("point_id")
-  customerId    Int          @map("customer_id")
-  orderId       Int?         @map("order_id")
-  returnId      Int?         @map("return_id")
-  actionType    String       @map("action_type") @db.VarChar(30)
-  pointsChanged Int          @map("points_changed")
-  balanceAfter  Int          @map("balance_after")
-  createdAt     DateTime     @default(now()) @map("created_at")
+  id            BigInt   @id @default(autoincrement()) @map("point_id")
+  customerId    Int      @map("customer_id")
+  orderId       Int?     @map("order_id")
+  returnId      Int?     @map("return_id")
+  actionType    String   @map("action_type") @db.VarChar(30)
+  pointsChanged Int      @map("points_changed")
+  balanceAfter  Int      @map("balance_after")
+  createdAt     DateTime @default(now()) @map("created_at")
 
-  customer      Customer     @relation(fields: [customerId], references: [id])
-  order         Order?       @relation(fields: [orderId], references: [id])
-  returnOrder   ReturnOrder? @relation(fields: [returnId], references: [id])
+  customer    Customer     @relation(fields: [customerId], references: [id])
+  order       Order?       @relation(fields: [orderId], references: [id])
+  returnOrder ReturnOrder? @relation(fields: [returnId], references: [id])
 
   @@index([customerId, createdAt])
   @@map("POINT_HISTORIES")
 }
 
 model Promotion {
-  id                Int                 @id @default(autoincrement()) @map("promotion_id")
-  promotionName     String              @map("promotion_name") @db.VarChar(255)
-  description       String?             @db.Text
-  promotionType     String              @map("promotion_type") @db.VarChar(30)
-  status            String              @default("DRAFT") @db.VarChar(20)
-  voucherCode       String?             @unique @map("voucher_code") @db.VarChar(50)
-  customerId        Int?                @map("customer_id")
-  applyScope        String?             @map("apply_scope") @db.VarChar(20)
-  discountType      String?             @map("discount_type") @db.VarChar(20)
-  discountValue     Decimal?            @map("discount_value") @db.Decimal(12, 2)
-  maxDiscountAmount Decimal?            @map("max_discount_amount") @db.Decimal(12, 2)
-  fixedPrice        Decimal?            @map("fixed_price") @db.Decimal(12, 2)
-  comboPrice        Decimal?            @map("combo_price") @db.Decimal(12, 2)
-  buyQuantity       Int?                @map("buy_quantity")
-  isRepeatable      Boolean             @default(false) @map("is_repeatable")
-  minOrderValue     Decimal             @default(0) @map("min_order_value") @db.Decimal(12, 2)
-  minTierId         Int?                @map("min_tier_id")
-  startAt           DateTime            @map("start_at")
-  endAt             DateTime            @map("end_at")
-  dailyStartTime    DateTime?           @map("daily_start_time") @db.Time
-  dailyEndTime      DateTime?           @map("daily_end_time") @db.Time
-  weekdays          String?             @db.VarChar(20)
-  maxQuantity       Int?                @map("max_quantity")
-  usageLimit        Int?                @map("usage_limit")
-  limitPerCustomer  Int?                @map("limit_per_customer")
-  createdBy         Int                 @map("created_by")
-  createdAt         DateTime            @default(now()) @map("created_at")
-  updatedAt         DateTime?           @updatedAt @map("updated_at")
+  id                Int       @id @default(autoincrement()) @map("promotion_id")
+  promotionName     String    @map("promotion_name") @db.VarChar(255)
+  description       String?   @db.Text
+  promotionType     String    @map("promotion_type") @db.VarChar(30)
+  status            String    @default("DRAFT") @db.VarChar(20)
+  voucherCode       String?   @unique @map("voucher_code") @db.VarChar(50)
+  customerId        Int?      @map("customer_id")
+  applyScope        String?   @map("apply_scope") @db.VarChar(20)
+  discountType      String?   @map("discount_type") @db.VarChar(20)
+  discountValue     Decimal?  @map("discount_value") @db.Decimal(12, 2)
+  maxDiscountAmount Decimal?  @map("max_discount_amount") @db.Decimal(12, 2)
+  fixedPrice        Decimal?  @map("fixed_price") @db.Decimal(12, 2)
+  comboPrice        Decimal?  @map("combo_price") @db.Decimal(12, 2)
+  buyQuantity       Int?      @map("buy_quantity")
+  isRepeatable      Boolean   @default(false) @map("is_repeatable")
+  minOrderValue     Decimal   @default(0) @map("min_order_value") @db.Decimal(12, 2)
+  minTierId         Int?      @map("min_tier_id")
+  startAt           DateTime  @map("start_at")
+  endAt             DateTime  @map("end_at")
+  dailyStartTime    DateTime? @map("daily_start_time") @db.Time
+  dailyEndTime      DateTime? @map("daily_end_time") @db.Time
+  weekdays          String?   @db.VarChar(20)
+  maxQuantity       Int?      @map("max_quantity")
+  usageLimit        Int?      @map("usage_limit")
+  limitPerCustomer  Int?      @map("limit_per_customer")
+  createdBy         Int       @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime? @updatedAt @map("updated_at")
 
-  customer          Customer?           @relation(fields: [customerId], references: [id])
-  minTier           CustomerTier?       @relation(fields: [minTierId], references: [id])
-  creator           User                @relation(fields: [createdBy], references: [id])
-  items             PromotionItem[]
-  brands            PromotionBrand[]
-  categories        PromotionCategory[]
-  steps             PromotionStep[]
-  ordersWon         Order[]             @relation("OrderPromotionWon")
-  orderDetails      OrderDetail[]       @relation("LinePromotion")
+  customer     Customer?           @relation(fields: [customerId], references: [id])
+  minTier      CustomerTier?       @relation(fields: [minTierId], references: [id])
+  creator      User                @relation(fields: [createdBy], references: [id])
+  items        PromotionItem[]
+  brands       PromotionBrand[]
+  categories   PromotionCategory[]
+  steps        PromotionStep[]
+  ordersWon    Order[]             @relation("OrderPromotionWon")
+  orderDetails OrderDetail[]       @relation("LinePromotion")
 
   @@map("PROMOTIONS")
 }
 
 model PromotionItem {
-  promotionId Int       @map("promotion_id")
-  productId   Int       @map("product_id")
-  role        String    @db.VarChar(20)
-  quantity    Int       @default(1)
+  promotionId Int    @map("promotion_id")
+  productId   Int    @map("product_id")
+  role        String @db.VarChar(20)
+  quantity    Int    @default(1)
 
-  promotion   Promotion @relation(fields: [promotionId], references: [id])
-  product     Product   @relation(fields: [productId], references: [id])
+  promotion Promotion @relation(fields: [promotionId], references: [id])
+  product   Product   @relation(fields: [productId], references: [id])
 
   @@id([promotionId, productId, role])
   @@map("PROMOTION_ITEMS")
 }
 
 model PromotionBrand {
-  promotionId Int       @map("promotion_id")
-  brandId     Int       @map("brand_id")
+  promotionId Int @map("promotion_id")
+  brandId     Int @map("brand_id")
 
-  promotion   Promotion @relation(fields: [promotionId], references: [id])
-  brand       Brand     @relation(fields: [brandId], references: [id])
+  promotion Promotion @relation(fields: [promotionId], references: [id])
+  brand     Brand     @relation(fields: [brandId], references: [id])
 
   @@id([promotionId, brandId])
   @@map("PROMOTION_BRANDS")
 }
 
 model PromotionCategory {
-  promotionId Int       @map("promotion_id")
-  categoryId  Int       @map("category_id")
+  promotionId Int @map("promotion_id")
+  categoryId  Int @map("category_id")
 
-  promotion   Promotion @relation(fields: [promotionId], references: [id])
-  category    Category  @relation(fields: [categoryId], references: [id])
+  promotion Promotion @relation(fields: [promotionId], references: [id])
+  category  Category  @relation(fields: [categoryId], references: [id])
 
   @@id([promotionId, categoryId])
   @@map("PROMOTION_CATEGORIES")
 }
 
 model PromotionStep {
-  id                Int       @id @default(autoincrement()) @map("step_id")
-  promotionId       Int       @map("promotion_id")
-  minOrderValue     Decimal   @map("min_order_value") @db.Decimal(12, 2)
-  discountType      String    @map("discount_type") @db.VarChar(20)
-  discountValue     Decimal   @map("discount_value") @db.Decimal(12, 2)
-  maxDiscountAmount Decimal?  @map("max_discount_amount") @db.Decimal(12, 2)
+  id                Int      @id @default(autoincrement()) @map("step_id")
+  promotionId       Int      @map("promotion_id")
+  minOrderValue     Decimal  @map("min_order_value") @db.Decimal(12, 2)
+  discountType      String   @map("discount_type") @db.VarChar(20)
+  discountValue     Decimal  @map("discount_value") @db.Decimal(12, 2)
+  maxDiscountAmount Decimal? @map("max_discount_amount") @db.Decimal(12, 2)
 
-  promotion         Promotion @relation(fields: [promotionId], references: [id])
+  promotion Promotion @relation(fields: [promotionId], references: [id])
 
   @@unique([promotionId, minOrderValue])
   @@map("PROMOTION_STEPS")
@@ -547,39 +585,39 @@ model PromotionStep {
 // ==========================================
 
 model CashierShift {
-  id                   Int           @id @default(autoincrement()) @map("shift_id")
-  shiftCode            String        @unique @map("shift_code") @db.VarChar(30)
-  cashierId            Int           @map("cashier_id")
-  openedAt             DateTime      @map("opened_at")
-  openingCash          Decimal       @default(0) @map("opening_cash") @db.Decimal(12, 2)
-  closedAt             DateTime?     @map("closed_at")
-  expectedCash         Decimal?      @map("expected_cash") @db.Decimal(12, 2)
-  actualCash           Decimal?      @map("actual_cash") @db.Decimal(12, 2)
-  differenceAmount     Decimal?      @map("difference_amount") @db.Decimal(12, 2)
-  note                 String?       @db.Text
-  status               String        @default("OPEN") @db.VarChar(20)
-  handoverConfirmedBy  Int?          @map("handover_confirmed_by")
+  id                  Int       @id @default(autoincrement()) @map("shift_id")
+  shiftCode           String    @unique @map("shift_code") @db.VarChar(30)
+  cashierId           Int       @map("cashier_id")
+  openedAt            DateTime  @map("opened_at")
+  openingCash         Decimal   @default(0) @map("opening_cash") @db.Decimal(12, 2)
+  closedAt            DateTime? @map("closed_at")
+  expectedCash        Decimal?  @map("expected_cash") @db.Decimal(12, 2)
+  actualCash          Decimal?  @map("actual_cash") @db.Decimal(12, 2)
+  differenceAmount    Decimal?  @map("difference_amount") @db.Decimal(12, 2)
+  note                String?   @db.Text
+  status              String    @default("OPEN") @db.VarChar(20)
+  handoverConfirmedBy Int?      @map("handover_confirmed_by")
   closedBy            Int?      @map("closed_by")
 
-  cashier              User          @relation("CashierUser", fields: [cashierId], references: [id])
-  handoverUser         User?         @relation("HandoverUser", fields: [handoverConfirmedBy], references: [id])
+  cashier       User           @relation("CashierUser", fields: [cashierId], references: [id])
+  handoverUser  User?          @relation("HandoverUser", fields: [handoverConfirmedBy], references: [id])
   closedUser    User?          @relation("ShiftClosedBy", fields: [closedBy], references: [id])
-  orders               Order[]
-  returnOrders         ReturnOrder[]
+  orders        Order[]
+  returnOrders  ReturnOrder[]
   cashMovements CashMovement[]
 
   @@map("CASHIER_SHIFTS")
 }
 
 model ReturnPolicy {
-  id            Int      @id @default(autoincrement()) @map("policy_id")
-  policyName    String   @map("policy_name") @db.VarChar(100)
-  maxReturnDays Int      @default(7) @map("max_return_days")
-  isDefault     Boolean  @default(false) @map("is_default")
-  status        String   @default("ACTIVE") @db.VarChar(20)
+  id                 Int     @id @default(autoincrement()) @map("policy_id")
+  policyName         String  @map("policy_name") @db.VarChar(100)
+  maxReturnDays      Int     @default(7) @map("max_return_days")
+  isDefault          Boolean @default(false) @map("is_default")
+  status             String  @default("ACTIVE") @db.VarChar(20)
   refundOtpThreshold Decimal @default(500000) @map("refund_otp_threshold") @db.Decimal(12, 2)
 
-  orders        Order[]
+  orders       Order[]
   rules        ReturnPolicyRule[]
   returnOrders ReturnOrder[]
 
@@ -604,41 +642,41 @@ model ReturnPolicyRule {
 }
 
 model Order {
-  id                   Int           @id @default(autoincrement()) @map("order_id")
-  orderCode            String        @unique @map("order_code") @db.VarChar(50)
-  shiftId              Int           @map("shift_id")
-  cashierId            Int           @map("cashier_id")
-  customerId           Int?          @map("customer_id")
-  policyId             Int           @map("policy_id")
-  orderPromotionId     Int?          @map("order_promotion_id")
-  subtotalAmount       Decimal       @map("subtotal_amount") @db.Decimal(12, 2)
-  lineDiscountAmount   Decimal       @default(0) @map("line_discount_amount") @db.Decimal(12, 2)
-  tierDiscountAmount   Decimal       @default(0) @map("tier_discount_amount") @db.Decimal(12, 2)
-  orderDiscountAmount  Decimal       @default(0) @map("order_discount_amount") @db.Decimal(12, 2)
-  pointsUsed           Int           @default(0) @map("points_used")
-  pointsDiscountAmount Decimal       @default(0) @map("points_discount_amount") @db.Decimal(12, 2)
-  discountAmount       Decimal       @default(0) @map("discount_amount") @db.Decimal(12, 2)
-  taxAmount            Decimal       @default(0) @map("tax_amount") @db.Decimal(12, 2)
-  totalAmount          Decimal       @map("total_amount") @db.Decimal(12, 2)
-  exchangeReturnId     Int?          @map("exchange_return_id")
-  exchangeCreditAmount Decimal       @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
+  id                   Int       @id @default(autoincrement()) @map("order_id")
+  orderCode            String    @unique @map("order_code") @db.VarChar(50)
+  shiftId              Int       @map("shift_id")
+  cashierId            Int       @map("cashier_id")
+  customerId           Int?      @map("customer_id")
+  policyId             Int       @map("policy_id")
+  orderPromotionId     Int?      @map("order_promotion_id")
+  subtotalAmount       Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
+  lineDiscountAmount   Decimal   @default(0) @map("line_discount_amount") @db.Decimal(12, 2)
+  tierDiscountAmount   Decimal   @default(0) @map("tier_discount_amount") @db.Decimal(12, 2)
+  orderDiscountAmount  Decimal   @default(0) @map("order_discount_amount") @db.Decimal(12, 2)
+  pointsUsed           Int       @default(0) @map("points_used")
+  pointsDiscountAmount Decimal   @default(0) @map("points_discount_amount") @db.Decimal(12, 2)
+  discountAmount       Decimal   @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  taxAmount            Decimal   @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount          Decimal   @map("total_amount") @db.Decimal(12, 2)
+  exchangeReturnId     Int?      @map("exchange_return_id")
+  exchangeCreditAmount Decimal   @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
   tierReturnWindowDays Int?      @map("tier_return_window_days")
-  paymentMethod        String?       @map("payment_method") @db.VarChar(20)
-  amountReceived       Decimal?      @map("amount_received") @db.Decimal(12, 2)
-  changeDue            Decimal?      @map("change_due") @db.Decimal(12, 2)
-  status               String        @default("DRAFT") @db.VarChar(30)
-  createdAt            DateTime      @default(now()) @map("created_at")
-  completedAt          DateTime?     @map("completed_at")
+  paymentMethod        String?   @map("payment_method") @db.VarChar(20)
+  amountReceived       Decimal?  @map("amount_received") @db.Decimal(12, 2)
+  changeDue            Decimal?  @map("change_due") @db.Decimal(12, 2)
+  status               String    @default("DRAFT") @db.VarChar(30)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  completedAt          DateTime? @map("completed_at")
 
-  shift                CashierShift  @relation(fields: [shiftId], references: [id])
-  cashier              User          @relation(fields: [cashierId], references: [id])
-  customer             Customer?     @relation(fields: [customerId], references: [id])
-  policy               ReturnPolicy  @relation(fields: [policyId], references: [id])
-  orderPromotion       Promotion?    @relation("OrderPromotionWon", fields: [orderPromotionId], references: [id])
-  exchangeReturn       ReturnOrder?  @relation("ExchangeOrder", fields: [exchangeReturnId], references: [id])
-  orderDetails         OrderDetail[]
-  returnOrders         ReturnOrder[] @relation("OriginalOrder")
-  pointHistories       PointHistory[]
+  shift          CashierShift   @relation(fields: [shiftId], references: [id])
+  cashier        User           @relation(fields: [cashierId], references: [id])
+  customer       Customer?      @relation(fields: [customerId], references: [id])
+  policy         ReturnPolicy   @relation(fields: [policyId], references: [id])
+  orderPromotion Promotion?     @relation("OrderPromotionWon", fields: [orderPromotionId], references: [id])
+  exchangeReturn ReturnOrder?   @relation("ExchangeOrder", fields: [exchangeReturnId], references: [id])
+  orderDetails   OrderDetail[]
+  returnOrders   ReturnOrder[]  @relation("OriginalOrder")
+  pointHistories PointHistory[]
 
   @@index([status, completedAt])
   @@index([shiftId, status])
@@ -647,66 +685,67 @@ model Order {
 }
 
 model OrderDetail {
-  id                BigInt              @id @default(autoincrement()) @map("order_detail_id")
-  orderId           Int                 @map("order_id")
-  productId         Int                 @map("product_id")
-  batchId           Int                 @map("batch_id")
-  quantity          Int
-  unitPrice         Decimal             @map("unit_price") @db.Decimal(12, 2)
-  costPrice         Decimal             @map("cost_price") @db.Decimal(12, 2)
-  taxRate           Decimal             @map("tax_rate") @db.Decimal(4, 2)
-  taxAmount         Decimal             @default(0) @map("tax_amount") @db.Decimal(12, 2)
-  lineType          String              @default("NORMAL") @map("line_type") @db.VarChar(10)
-  linePromotionId   Int?                @map("line_promotion_id")
-  promoGroupNo      Int?                @map("promo_group_no")
-  lineDiscount      Decimal             @default(0) @map("line_discount") @db.Decimal(12, 2)
-  tierDiscount      Decimal             @default(0) @map("tier_discount") @db.Decimal(12, 2)
-  orderDiscount     Decimal             @default(0) @map("order_discount") @db.Decimal(12, 2)
-  pointsDiscount    Decimal             @default(0) @map("points_discount") @db.Decimal(12, 2)
-  lineTotal         Decimal             @map("line_total") @db.Decimal(12, 2)
+  id              BigInt  @id @default(autoincrement()) @map("order_detail_id")
+  orderId         Int     @map("order_id")
+  productId       Int     @map("product_id")
+  batchId         Int     @map("batch_id")
+  quantity        Int
+  unitPrice       Decimal @map("unit_price") @db.Decimal(12, 2)
+  costPrice       Decimal @map("cost_price") @db.Decimal(12, 2)
+  taxRate         Decimal @map("tax_rate") @db.Decimal(4, 2)
+  taxAmount       Decimal @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  lineType        String  @default("NORMAL") @map("line_type") @db.VarChar(10)
+  linePromotionId Int?    @map("line_promotion_id")
+  promoGroupNo    Int?    @map("promo_group_no")
+  lineDiscount    Decimal @default(0) @map("line_discount") @db.Decimal(12, 2)
+  tierDiscount    Decimal @default(0) @map("tier_discount") @db.Decimal(12, 2)
+  orderDiscount   Decimal @default(0) @map("order_discount") @db.Decimal(12, 2)
+  pointsDiscount  Decimal @default(0) @map("points_discount") @db.Decimal(12, 2)
+  lineTotal       Decimal @map("line_total") @db.Decimal(12, 2)
+  sourceLocation  String  @default("DISPLAY") @map("source_location") @db.VarChar(20)
 
-  order             Order               @relation(fields: [orderId], references: [id])
-  product           Product             @relation(fields: [productId], references: [id])
-  batch             Batch               @relation(fields: [batchId], references: [id])
-  linePromotion     Promotion?          @relation("LinePromotion", fields: [linePromotionId], references: [id])
-  returnDetails     ReturnOrderDetail[]
+  order         Order               @relation(fields: [orderId], references: [id])
+  product       Product             @relation(fields: [productId], references: [id])
+  batch         Batch               @relation(fields: [batchId], references: [id])
+  linePromotion Promotion?          @relation("LinePromotion", fields: [linePromotionId], references: [id])
+  returnDetails ReturnOrderDetail[]
 
   @@index([linePromotionId])
   @@map("ORDER_DETAILS")
 }
 
 model ReturnOrder {
-  id                Int                 @id @default(autoincrement()) @map("return_id")
-  returnCode        String              @unique @map("return_code") @db.VarChar(50)
-  originalOrderId   Int                 @map("original_order_id")
-  shiftId           Int                 @map("shift_id")
-  processedBy       Int                 @map("processed_by")
-  policyId             Int?      @map("policy_id")
-  returnReason      String              @map("return_reason") @db.VarChar(30)
-  returnNote        String?             @map("return_note") @db.Text
-  totalRefundAmount Decimal             @map("total_refund_amount") @db.Decimal(12, 2)
-  refundMethod         String?   @map("refund_method") @db.VarChar(20)
-  pointsRevoked     Int                 @default(0) @map("points_revoked")
-  status            String              @default("COMPLETED") @db.VarChar(30)
-  approvedBy           Int?      @map("approved_by")
-  approvedAt           DateTime? @map("approved_at")
-  rejectReason         String?   @map("reject_reason") @db.Text
-  refundOtpHash        String?   @map("refund_otp_hash") @db.VarChar(64)
-  refundOtpExpiresAt   DateTime? @map("refund_otp_expires_at")
-  refundOtpAttempts    Int       @default(0) @map("refund_otp_attempts")
-  exchangeCreditAmount Decimal   @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
-  inventoryRestockedAt DateTime? @map("inventory_restocked_at")
+  id                      Int       @id @default(autoincrement()) @map("return_id")
+  returnCode              String    @unique @map("return_code") @db.VarChar(50)
+  originalOrderId         Int       @map("original_order_id")
+  shiftId                 Int       @map("shift_id")
+  processedBy             Int       @map("processed_by")
+  policyId                Int?      @map("policy_id")
+  returnReason            String    @map("return_reason") @db.VarChar(30)
+  returnNote              String?   @map("return_note") @db.Text
+  totalRefundAmount       Decimal   @map("total_refund_amount") @db.Decimal(12, 2)
+  refundMethod            String?   @map("refund_method") @db.VarChar(20)
+  pointsRevoked           Int       @default(0) @map("points_revoked")
+  status                  String    @default("COMPLETED") @db.VarChar(30)
+  approvedBy              Int?      @map("approved_by")
+  approvedAt              DateTime? @map("approved_at")
+  rejectReason            String?   @map("reject_reason") @db.Text
+  refundOtpHash           String?   @map("refund_otp_hash") @db.VarChar(64)
+  refundOtpExpiresAt      DateTime? @map("refund_otp_expires_at")
+  refundOtpAttempts       Int       @default(0) @map("refund_otp_attempts")
+  exchangeCreditAmount    Decimal   @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
+  inventoryRestockedAt    DateTime? @map("inventory_restocked_at")
   customerSpendReversedAt DateTime? @map("customer_spend_reversed_at")
-  createdAt         DateTime            @default(now()) @map("created_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
 
-  originalOrder     Order               @relation("OriginalOrder", fields: [originalOrderId], references: [id])
-  shift             CashierShift        @relation(fields: [shiftId], references: [id])
+  originalOrder  Order               @relation("OriginalOrder", fields: [originalOrderId], references: [id])
+  shift          CashierShift        @relation(fields: [shiftId], references: [id])
   policy         ReturnPolicy?       @relation(fields: [policyId], references: [id])
-  processedUser     User                @relation(fields: [processedBy], references: [id])
+  processedUser  User                @relation(fields: [processedBy], references: [id])
   approver       User?               @relation("ReturnApprovedBy", fields: [approvedBy], references: [id])
-  details           ReturnOrderDetail[]
-  exchangeOrders    Order[]             @relation("ExchangeOrder")
-  pointHistories    PointHistory[]
+  details        ReturnOrderDetail[]
+  exchangeOrders Order[]             @relation("ExchangeOrder")
+  pointHistories PointHistory[]
   cashMovement   CashMovement?
 
   @@index([createdAt])
@@ -714,19 +753,19 @@ model ReturnOrder {
 }
 
 model ReturnOrderDetail {
-  id            Int         @id @default(autoincrement()) @map("return_detail_id")
-  returnId      Int         @map("return_id")
-  orderDetailId BigInt      @map("order_detail_id")
-  batchId       Int         @map("batch_id")
+  id            Int     @id @default(autoincrement()) @map("return_detail_id")
+  returnId      Int     @map("return_id")
+  orderDetailId BigInt  @map("order_detail_id")
+  batchId       Int     @map("batch_id")
   quantity      Int
-  lineKind      String      @default("RETURN") @map("line_kind") @db.VarChar(20)
-  refundAmount  Decimal     @map("refund_amount") @db.Decimal(12, 2)
-  unitCost      Decimal     @map("unit_cost") @db.Decimal(12, 2)
-  itemCondition String      @map("item_condition") @db.VarChar(30)
+  lineKind      String  @default("RETURN") @map("line_kind") @db.VarChar(20)
+  refundAmount  Decimal @map("refund_amount") @db.Decimal(12, 2)
+  unitCost      Decimal @map("unit_cost") @db.Decimal(12, 2)
+  itemCondition String  @map("item_condition") @db.VarChar(30)
 
-  returnOrder   ReturnOrder @relation(fields: [returnId], references: [id])
-  orderDetail   OrderDetail @relation(fields: [orderDetailId], references: [id])
-  batch         Batch       @relation(fields: [batchId], references: [id])
+  returnOrder ReturnOrder @relation(fields: [returnId], references: [id])
+  orderDetail OrderDetail @relation(fields: [orderDetailId], references: [id])
+  batch       Batch       @relation(fields: [batchId], references: [id])
 
   @@map("RETURN_ORDER_DETAILS")
 }

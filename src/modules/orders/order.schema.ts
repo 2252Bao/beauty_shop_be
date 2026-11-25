@@ -3,6 +3,7 @@ import { z } from "zod";
 const orderItemsSchema = z.array(z.object({
   sku: z.string().trim().min(1),
   quantity: z.number().int().positive().max(2147483647),
+  sourceLocation: z.enum(["DISPLAY", "WAREHOUSE"]).default("DISPLAY"),
 })).min(1).max(100);
 
 export const calculateOrderSchema = z.object({
