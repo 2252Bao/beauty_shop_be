@@ -16,6 +16,7 @@ export const submitInventoryCheckSchema = z.object({
   items: z.array(z.object({
     batchId: z.number().int().positive().optional(),
     productId: z.number().int().positive().optional(),
+    sku: z.string().trim().min(1).max(50).optional(),
     countedQty: z.number().int().nonnegative().max(2147483647),
     note: z.string().trim().max(255).optional(),
   })).min(1).max(1000),

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma";
 import { AppError } from "../../utils/app-error";
 import { writeAudit, type AuditContext } from "../../utils/audit";
@@ -19,6 +20,90 @@ async function generateDisposalCode(): Promise<string> {
 }
 
 export class DisposalService {
+  async list(query: { status?: string; fromDate?: string; toDate?: string; page: number; pageSize: number }) {
+    const where: Prisma.DisposalRequestWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+      ...((query.fromDate || query.toDate)
+        ? {
+            createdAt: {
+              ...(query.fromDate ? { gte: new Date(`${query.fromDate}T00:00:00.000Z`) } : {}),
+              ...(query.toDate ? { lte: new Date(`${query.toDate}T23:59:59.999Z`) } : {}),
+            },
+          }
+        : {}),
+    };
+    const [items, totalItems] = await Promise.all([
+      prisma.disposalRequest.findMany({
+        where,
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: {
+          requester: { select: { fullName: true } },
+          approver: { select: { fullName: true } },
+          _count: { select: { details: true } },
+        },
+      }),
+      prisma.disposalRequest.count({ where }),
+    ]);
+    return {
+      items: items.map((item) => ({
+        disposalCode: item.disposalCode,
+        status: item.status,
+        reasonCode: item.reasonCode,
+        reason: item.reason,
+        requestedByName: item.requester.fullName,
+        approvedByName: item.approver?.fullName ?? null,
+        approvedAt: item.approvedAt,
+        createdAt: item.createdAt,
+        detailCount: item._count.details,
+      })),
+      page: query.page,
+      pageSize: query.pageSize,
+      totalItems,
+    };
+  }
+
+  async getDetail(disposalCode: string) {
+    const disposal = await prisma.disposalRequest.findUnique({
+      where: { disposalCode },
+      include: {
+        requester: { select: { fullName: true } },
+        approver: { select: { fullName: true } },
+        details: {
+          include: {
+            batch: {
+              include: { product: { select: { sku: true, productName: true } } },
+              select: { lotCode: true, costPrice: true },
+            },
+          },
+          orderBy: { id: "asc" },
+        },
+      },
+    });
+    if (!disposal) throw new AppError(404, "STK_DISPOSAL_NOT_FOUND", "Không tìm thấy phiếu xuất hủy");
+    return {
+      disposalCode: disposal.disposalCode,
+      status: disposal.status,
+      reasonCode: disposal.reasonCode,
+      reason: disposal.reason,
+      requestedByName: disposal.requester.fullName,
+      approvedByName: disposal.approver?.fullName ?? null,
+      approvedAt: disposal.approvedAt,
+      rejectReason: disposal.rejectReason,
+      createdAt: disposal.createdAt,
+      items: disposal.details.map((detail) => ({
+        batchId: detail.batchId,
+        sku: detail.batch.product.sku,
+        productName: detail.batch.product.productName,
+        lotCode: detail.batch.lotCode,
+        quantity: detail.quantity,
+        unitCost: detail.unitCost?.toNumber() ?? detail.batch.costPrice.toNumber(),
+        itemReason: detail.itemReason,
+      })),
+    };
+  }
+
   async getDisposalForExport(disposalCode: string) {
     const disposal = await prisma.disposalRequest.findUnique({
       where: { disposalCode },

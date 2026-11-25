@@ -1,10 +1,35 @@
 import type { NextFunction, Request, Response } from "express";
-import { createTransferSchema, suggestTransferQuerySchema } from "./inventory.schema";
+import {
+  createTransferSchema,
+  listTransfersQuerySchema,
+  suggestTransferQuerySchema,
+  transferCodeParamSchema,
+} from "./inventory.schema";
 import { InventoryTransferService } from "./inventory-transfer.service";
 
 const service = new InventoryTransferService();
 
 export class InventoryTransferController {
+  async list(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = listTransfersQuerySchema.parse(req.query);
+      const data = await service.list(query);
+      return res.status(200).json({ success: true, message: "Lay danh sach dieu chuyen thanh cong", data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async detail(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { transferCode } = transferCodeParamSchema.parse(req.params);
+      const data = await service.getDetail(transferCode);
+      return res.status(200).json({ success: true, message: "Lay chi tiet dieu chuyen thanh cong", data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async suggest(req: Request, res: Response, next: NextFunction) {
     try {
       const query = suggestTransferQuerySchema.parse(req.query);

@@ -6,6 +6,80 @@ import { writeAudit, type AuditContext } from "../../utils/audit";
 type TransferDirection = "WAREHOUSE_TO_DISPLAY" | "DISPLAY_TO_WAREHOUSE";
 
 export class InventoryTransferService {
+  async list(query: { direction?: TransferDirection; fromDate?: string; toDate?: string; page: number; pageSize: number }) {
+    const where: Prisma.TransferNoteWhereInput = {
+      ...(query.direction ? { direction: query.direction } : {}),
+      ...((query.fromDate || query.toDate)
+        ? {
+            createdAt: {
+              ...(query.fromDate ? { gte: new Date(`${query.fromDate}T00:00:00.000Z`) } : {}),
+              ...(query.toDate ? { lte: new Date(`${query.toDate}T23:59:59.999Z`) } : {}),
+            },
+          }
+        : {}),
+    };
+    const [items, totalItems] = await Promise.all([
+      prisma.transferNote.findMany({
+        where,
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: {
+          creator: { select: { fullName: true } },
+          _count: { select: { items: true } },
+        },
+      }),
+      prisma.transferNote.count({ where }),
+    ]);
+    return {
+      items: items.map((item) => ({
+        transferCode: item.transferCode,
+        direction: item.direction,
+        status: item.status,
+        note: item.note,
+        createdByName: item.creator.fullName,
+        createdAt: item.createdAt,
+        itemCount: item._count.items,
+      })),
+      page: query.page,
+      pageSize: query.pageSize,
+      totalItems,
+    };
+  }
+
+  async getDetail(transferCode: string) {
+    const transfer = await prisma.transferNote.findUnique({
+      where: { transferCode },
+      include: {
+        creator: { select: { fullName: true } },
+        items: {
+          orderBy: { id: "asc" },
+          include: {
+            product: { select: { sku: true, productName: true } },
+            batch: { select: { lotCode: true } },
+          },
+        },
+      },
+    });
+    if (!transfer) throw new AppError(404, "STK_TRANSFER_NOT_FOUND", "Không tìm thấy phiếu điều chuyển");
+    return {
+      transferCode: transfer.transferCode,
+      direction: transfer.direction,
+      status: transfer.status,
+      note: transfer.note,
+      createdByName: transfer.creator.fullName,
+      createdAt: transfer.createdAt,
+      items: transfer.items.map((item) => ({
+        productId: item.productId,
+        sku: item.product.sku,
+        productName: item.product.productName,
+        batchId: item.batchId,
+        lotCode: item.batch.lotCode,
+        quantity: item.quantity,
+      })),
+    };
+  }
+
   async suggest(productId: number, quantity: number, direction: TransferDirection) {
     const batches = await prisma.batch.findMany({
       where: {

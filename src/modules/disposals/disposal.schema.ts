@@ -23,3 +23,14 @@ export const createDisposalSchema = z.object({
 });
 
 export type CreateDisposalInput = z.infer<typeof createDisposalSchema>;
+
+export const listDisposalsQuerySchema = z.object({
+  status: z.enum(["WAITING_APPROVAL", "COMPLETED", "REJECTED"]).optional(),
+  fromDate: z.string().date().optional(),
+  toDate: z.string().date().optional(),
+  page: z.coerce.number().int().positive().default(1),
+  pageSize: z.coerce.number().int().positive().max(100).default(20),
+}).refine(
+  (query) => !query.fromDate || !query.toDate || query.fromDate <= query.toDate,
+  { message: "fromDate không được lớn hơn toDate", path: ["fromDate"] },
+);

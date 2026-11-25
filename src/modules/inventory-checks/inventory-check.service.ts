@@ -19,6 +19,83 @@ async function generateCheckCode(): Promise<string> {
 }
 
 export class InventoryCheckService {
+  async list(query: { status?: string; page: number; pageSize: number }) {
+    const where = query.status ? { status: query.status } : {};
+    const [items, totalItems] = await Promise.all([
+      prisma.inventoryCheck.findMany({
+        where,
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+        orderBy: [{ snapshotAt: "desc" }, { id: "desc" }],
+        include: {
+          creator: { select: { fullName: true } },
+          assignee: { select: { fullName: true } },
+          _count: { select: { details: true } },
+        },
+      }),
+      prisma.inventoryCheck.count({ where }),
+    ]);
+    return {
+      items: items.map((item) => ({
+        checkCode: item.checkCode,
+        checkType: item.checkType,
+        scopeNote: item.scopeNote,
+        status: item.status,
+        scheduledAt: item.scheduledAt,
+        snapshotAt: item.snapshotAt,
+        submittedAt: item.submittedAt,
+        approvedAt: item.approvedAt,
+        createdByName: item.creator.fullName,
+        assignedToName: item.assignee?.fullName ?? null,
+        detailCount: item._count.details,
+      })),
+      page: query.page,
+      pageSize: query.pageSize,
+      totalItems,
+    };
+  }
+
+  async getDetail(checkCode: string) {
+    const check = await prisma.inventoryCheck.findUnique({
+      where: { checkCode },
+      include: {
+        creator: { select: { fullName: true } },
+        assignee: { select: { fullName: true } },
+        details: {
+          orderBy: { id: "asc" },
+          include: {
+            batch: { select: { lotCode: true, product: { select: { sku: true, productName: true } } } },
+            product: { select: { sku: true, productName: true } },
+          },
+        },
+      },
+    });
+    if (!check) throw new AppError(404, "STK_CHECK_NOT_FOUND", "Không tìm thấy phiếu kiểm kho");
+    return {
+      checkCode: check.checkCode,
+      checkType: check.checkType,
+      scopeNote: check.scopeNote,
+      status: check.status,
+      scheduledAt: check.scheduledAt,
+      snapshotAt: check.snapshotAt,
+      submittedAt: check.submittedAt,
+      approvedAt: check.approvedAt,
+      createdByName: check.creator.fullName,
+      assignedToName: check.assignee?.fullName ?? null,
+      items: check.details.map((detail) => ({
+        batchId: detail.batchId,
+        lotCode: detail.batch?.lotCode ?? null,
+        productId: detail.productId,
+        sku: detail.batch?.product.sku ?? detail.product?.sku ?? null,
+        productName: detail.batch?.product.productName ?? detail.product?.productName ?? null,
+        snapshotQty: detail.snapshotQty,
+        countedQty: detail.countedQty,
+        differenceQty: detail.differenceQty,
+        note: detail.note,
+      })),
+    };
+  }
+
   async getCheckForExport(checkCode: string) {
     const check = await prisma.inventoryCheck.findUnique({
       where: { checkCode },
@@ -129,7 +206,7 @@ export class InventoryCheckService {
 
   async submitCount(
     checkCode: string,
-    items: Array<{ batchId?: number; productId?: number; countedQty: number; note?: string }>,
+    items: Array<{ batchId?: number; productId?: number; sku?: string; countedQty: number; note?: string }>,
     ctx: AuditContext,
   ) {
     const check = await prisma.inventoryCheck.findUnique({
@@ -143,10 +220,19 @@ export class InventoryCheckService {
 
     await prisma.$transaction(async (tx) => {
       for (const item of items) {
+        let productId = item.productId;
+        if (!productId && item.sku) {
+          const product = await tx.product.findUnique({
+            where: { sku: item.sku },
+            select: { id: true },
+          });
+          if (!product) throw new AppError(404, "PROD_NOT_FOUND", "Không tìm thấy sản phẩm kiểm kê");
+          productId = product.id;
+        }
         const detail = check.details.find((row) =>
           check.checkType === "WAREHOUSE"
             ? row.batchId === item.batchId
-            : row.productId === item.productId,
+            : row.productId === productId,
         );
         if (!detail) throw new AppError(422, "STK_CHECK_ITEM_INVALID", "Dòng kiểm kê không thuộc phạm vi phiếu");
         await tx.inventoryCheckDetail.update({

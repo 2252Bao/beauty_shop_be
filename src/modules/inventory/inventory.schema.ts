@@ -13,6 +13,8 @@ export const batchIdParamSchema = z.object({
 export const listStockQuerySchema = z.object({
   keyword: z.string().trim().optional(),
   hasStock: z.enum(["true", "false"]).optional(),
+  lowStock: z.enum(["true", "false"]).optional(),
+  nearExpiry: z.enum(["true", "false"]).optional(),
   ...pageFields,
 });
 
@@ -59,4 +61,18 @@ export const suggestTransferQuerySchema = z.object({
   productId: z.coerce.number().int().positive(),
   quantity: z.coerce.number().int().positive(),
   direction: transferDirectionSchema,
+});
+
+export const listTransfersQuerySchema = z.object({
+  direction: transferDirectionSchema.optional(),
+  fromDate: z.string().date().optional(),
+  toDate: z.string().date().optional(),
+  ...pageFields,
+}).refine(
+  (query) => !query.fromDate || !query.toDate || query.fromDate <= query.toDate,
+  { message: "fromDate không được lớn hơn toDate", path: ["fromDate"] },
+);
+
+export const transferCodeParamSchema = z.object({
+  transferCode: z.string().trim().min(1).max(50).toUpperCase(),
 });

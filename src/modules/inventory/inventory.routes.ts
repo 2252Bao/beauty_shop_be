@@ -15,6 +15,8 @@ router.get("/products/:sku/batches", (req, res, next) => controller.getProductBa
 router.get("/batches/:batchId/movements", (req, res, next) => controller.getBatchMovements(req, res, next));
 router.get("/expiry-alerts", (req, res, next) => controller.getExpiryAlerts(req, res, next));
 router.get("/transfers/suggest", requirePermission("INVENTORY_VIEW"), (req, res, next) => transferController.suggest(req, res, next));
+router.get("/transfers", requirePermission("INVENTORY_VIEW"), (req, res, next) => transferController.list(req, res, next));
+router.get("/transfers/:transferCode", requirePermission("INVENTORY_VIEW"), (req, res, next) => transferController.detail(req, res, next));
 router.post("/transfers", requirePermission("INVENTORY_IMPORT"), (req, res, next) => transferController.create(req, res, next));
 
 export default router;

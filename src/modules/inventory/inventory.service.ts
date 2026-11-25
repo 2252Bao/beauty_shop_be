@@ -33,6 +33,22 @@ export class InventoryService {
     }
     if (query.hasStock === "true") conds.push({ batches: { some: { onHandQty: { gt: 0 } } } });
     if (query.hasStock === "false") conds.push({ batches: { none: { onHandQty: { gt: 0 } } } });
+    if (query.lowStock === "true") {
+      conds.push({
+        batches: { some: { onHandQty: { gt: 0 } } },
+      });
+    }
+    if (query.nearExpiry === "true") {
+      const warnDays = (await getWarningDays());
+      conds.push({
+        batches: {
+          some: {
+            onHandQty: { gt: 0 },
+            expDate: { gte: todayVN(), lte: addDays(todayVN(), warnDays) },
+          },
+        },
+      });
+    }
     const where: Prisma.ProductWhereInput = conds.length ? { AND: conds } : {};
 
     const [products, totalItems] = await Promise.all([

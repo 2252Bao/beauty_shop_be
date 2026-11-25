@@ -1,6 +1,11 @@
 import { Request, Response, NextFunction } from "express";
 import { InventoryCheckService } from "./inventory-check.service";
-import { checkCodeParamSchema, createInventoryCheckSchema, submitInventoryCheckSchema } from "./inventory-check.schema";
+import {
+  checkCodeParamSchema,
+  createInventoryCheckSchema,
+  listInventoryChecksQuerySchema,
+  submitInventoryCheckSchema,
+} from "./inventory-check.schema";
 import { sendXlsx, toXlsxBuffer } from "../../utils/xlsx";
 
 const service = new InventoryCheckService();
@@ -8,6 +13,26 @@ const service = new InventoryCheckService();
 const ctxOf = (req: Request) => ({ userId: req.user!.userId, ip: req.ip });
 
 export class InventoryCheckController {
+  async list(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = listInventoryChecksQuerySchema.parse(req.query);
+      const data = await service.list(query);
+      return res.status(200).json({ success: true, message: "Lay danh sach phieu kiem ke thanh cong", data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async detail(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { checkCode } = checkCodeParamSchema.parse(req.params);
+      const data = await service.getDetail(checkCode);
+      return res.status(200).json({ success: true, message: "Lay chi tiet phieu kiem ke thanh cong", data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       const body = createInventoryCheckSchema.parse(req.body);
