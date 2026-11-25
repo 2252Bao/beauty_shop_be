@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma";
-import type { CreateUserInput, ListUsersQuery } from "./user.schema";
+import { writeAudit, type AuditContext } from "../../utils/audit";
+import type { CreateUserInput, ListUsersQuery, UpdateUserRolesInput } from "./user.schema";
 
 function createServiceError(statusCode: number, errorCode: string, message: string) {
   return Object.assign(new Error(message), { statusCode, errorCode });
@@ -147,6 +148,70 @@ export class UserService {
     );
     const { userRoles: _userRoles, ...profile } = user;
     return { ...profile, roles, permissions: Array.from(permissions) };
+  }
+
+  async updateUserRoles(username: string, input: UpdateUserRolesInput, ctx: AuditContext) {
+    const user = await prisma.user.findUnique({
+      where: { username },
+      select: {
+        id: true,
+        username: true,
+        status: true,
+        userRoles: { select: { role: { select: { roleCode: true } } } },
+      },
+    });
+    if (!user) {
+      throw createServiceError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản");
+    }
+
+    const uniqueRoleIds = [...new Set(input.roleIds)];
+    const roles = await prisma.role.findMany({
+      where: { id: { in: uniqueRoleIds } },
+      select: {
+        id: true,
+        roleCode: true,
+        rolePermissions: { select: { permission: { select: { permissionCode: true } } } },
+      },
+    });
+    if (roles.length !== uniqueRoleIds.length) {
+      throw createServiceError(422, "COMMON_VALIDATION_FAILED", "Một hoặc nhiều vai trò không tồn tại");
+    }
+
+    const previousRoles = user.userRoles.map(({ role }) => role.roleCode);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.userRole.deleteMany({ where: { userId: user.id } });
+      await tx.userRole.createMany({
+        data: uniqueRoleIds.map((roleId) => ({ userId: user.id, roleId })),
+        skipDuplicates: true,
+      });
+      await writeAudit(tx, ctx, {
+        action: "UPDATE_USER_ROLES",
+        module: "USERS",
+        entityType: "User",
+        entityId: user.id,
+        details: {
+          username,
+          previousRoles,
+          roles: roles.map((role) => role.roleCode),
+        },
+      });
+    });
+
+    const roleCodes = roles.map((role) => role.roleCode);
+    const permissions = Array.from(new Set(
+      roles.flatMap((role) =>
+        role.rolePermissions.map(({ permission }) => permission.permissionCode),
+      ),
+    ));
+
+    return {
+      id: user.id,
+      username: user.username,
+      status: user.status,
+      roles: roleCodes,
+      permissions,
+    };
   }
 
   async unlock(username: string) {

@@ -19,5 +19,10 @@ export const listUsersQuerySchema = z.object({
 
 export const usernameParamSchema = z.string().trim().min(1);
 
+export const updateUserRolesSchema = z.object({
+  roleIds: z.array(z.number().int().positive()).min(1, "Tài khoản phải có ít nhất một vai trò"),
+});
+
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
+export type UpdateUserRolesInput = z.infer<typeof updateUserRolesSchema>;

@@ -12,6 +12,9 @@ router.get("/:employeeCode/sales-performance", authenticate, requireAdmin,
   (req, res, next) => revenueReport.employeePerformance(req, res, next));
 router.get("/", authenticate, requireAdmin, (req, res, next) => controller.getList(req, res, next));
 router.post("/", authenticate, requireAdmin, (req, res, next) => controller.create(req, res, next));
+router.patch("/:username/roles", authenticate, requireAdmin, (req, res, next) =>
+  controller.updateRoles(req, res, next),
+);
 router.patch("/:username/unlock", authenticate, requireAdmin, (req, res, next) =>
   controller.unlock(req, res, next),
 );
