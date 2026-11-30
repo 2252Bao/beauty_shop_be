@@ -9,65 +9,35 @@ Backend được xây dựng bằng Node.js, Express, TypeScript, Prisma và Pos
 
 ## Cài đặt và chạy local
 
-1. Clone repository và cài các thư viện:
+API làm đúng theo `SE100-FE/client/docs/API-CONTRACT.md` (102 endpoint). Thuật toán tính giá 4 tầng, trả hàng, báo cáo dùng chung code với FE (`src/domain`, chép từ `SE100-FE/client/src/domain`).
 
+1. `npm install`
+2. `Copy-Item .env.example .env`, sửa `DATABASE_URL`, `DIRECT_URL` (database local riêng) và `JWT_SECRET` (≥ 32 ký tự ngẫu nhiên). Không có Postgres thì chạy bằng Docker:
    ```sh
-   npm install
+   docker run -d --name beauty-shop-pg -e POSTGRES_PASSWORD=<mật-khẩu> -e POSTGRES_DB=beauty_shop_dev -p 5433:5432 postgres:16-alpine
    ```
+3. Dựng bảng: `npx prisma db push`. Máy bật Windows Smart App Control sẽ chặn schema-engine của Prisma; khi đó dùng `npm run db:apply-sql` (dựng từ `prisma/schema.sql`, tự tạo database nếu chưa có).
+4. Dữ liệu mẫu (giống hệt mock FE, ngày dời theo hôm nay): `npm run db:seed`; xóa và seed lại: `npm run db:seed -- --reset`. Mật khẩu chung `Password@123` (đổi bằng biến `SEED_COMMON_PASSWORD`). Tài khoản: `admin`, `manager01`, `cashier01`, `inventory01`, `newstaff` (bắt đổi mật khẩu), `trang.bui` (bị khóa).
+5. `npm run dev` → `http://localhost:3000`, kiểm tra `GET /api/health`.
 
-2. Sao chép `.env.example` thành `.env` và cấu hình PostgreSQL local:
+FE gọi BE thật: tạo `SE100-FE/client/.env.development.local` với `VITE_USE_MOCK=false` và `VITE_BACKEND_URL=http://localhost:3000`, rồi `npm run dev` ở FE.
 
-   ```powershell
-   Copy-Item .env.example .env
-   ```
+### Khi đổi schema hoặc seed của FE
 
-   Cập nhật `DATABASE_URL` và `DIRECT_URL` để trỏ đến database local của bạn. Tạo một giá trị `JWT_SECRET` ngẫu nhiên, dài ít nhất 32 ký tự. Không dùng thông tin kết nối production cho môi trường phát triển local.
+- Sau khi sửa `prisma/schema.prisma`: `npm run prisma:generate` và sinh lại `prisma/schema.sql` bằng `npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > prisma/schema.sql`.
+- Seed mock FE đổi: `npm run db:export-fe-seed` (đọc `../SE100-FE/client`) để cập nhật `prisma/seed-data.json`.
 
-3. Tạo Prisma Client và cập nhật schema vào database phát triển:
+### Kiểm thử trên backend thật
 
-   ```sh
-   npm run prisma:generate
-   npx prisma db push
-   ```
+Ở `SE100-FE/client` (backend đang chạy, container `beauty-shop-pg` có bản chụp seed như hướng dẫn trong `e2e/backend-reset.ts`):
 
-4. Khởi động server phát triển:
+- `npx vitest run --config vitest.backend.config.ts`: chạy 149 test luồng API của FE trên backend.
+- `npx playwright test --config playwright.backend.config.ts`: chạy E2E giao diện trên backend.
 
-   ```sh
-   npm run dev
-   ```
+### Cấu trúc
 
-Mặc định API chạy tại `http://localhost:5000`. Gọi `GET /api/health` để kiểm tra server và kết nối database.
-
-## Nạp dữ liệu mẫu
-
-Seed tạo dữ liệu mẫu cho vai trò, quyền hạn, tài khoản, hạng khách hàng và khách hàng. Khi chạy lại, các tài khoản mẫu được cập nhật mật khẩu và thông tin hồ sơ. Chỉ chạy seed trên database local.
-
-Đặt `SEED_COMMON_PASSWORD` trong phiên terminal hiện tại rồi chạy `npm run db:seed`. Ví dụ với PowerShell:
-
-```powershell
-$env:SEED_COMMON_PASSWORD = Read-Host "Nhập mật khẩu chỉ dùng cho dữ liệu mẫu"
-npm run db:seed
-Remove-Item Env:SEED_COMMON_PASSWORD
-```
-
-Seed không chứa mật khẩu mặc định. Không chạy trên database production hoặc database dùng chung.
-
-## Các API chính
-
-- `GET /api/health`
-- `POST /api/v1/auth/login`
-- `POST /api/v1/auth/refresh-token`
-- `POST /api/v1/auth/change-password` (yêu cầu Bearer token)
-- `POST /api/v1/auth/logout` (yêu cầu Bearer token)
-- `/api/v1/users`
-- `/api/v1/rbac`
-- `/api/v1/customers`
-- `/api/v1/orders` (yêu cầu role `CASHIER`)
-- `/api/v1/returns` (đổi trả, hoàn tiền và chính sách)
-- `/api/v1/return-policies` (xem/cập nhật chính sách đổi trả)
-- `/api/v1/shifts` (mở/chốt ca, thu chi và lịch sử ca)
-
-Các API quản lý người dùng và quản trị RBAC yêu cầu đăng nhập bằng tài khoản có vai trò `ADMIN`.
+- `src/core`: router (đăng nhập, kiểm quyền theo `src/domain/permissions.ts`, ghi nhật ký), envelope lỗi/thành công, thời gian giờ VN.
+- `src/api/*.ts`: một file một phân hệ, port từ `SE100-FE/client/src/mocks/handlers`.
 
 ## Bảo mật và làm việc nhóm
 

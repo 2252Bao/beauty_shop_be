@@ -1,37 +1,20 @@
+// Giờ Việt Nam cho mọi phép tính theo giờ địa phương (giờ vàng khuyến mãi, ngày báo cáo)
+process.env.TZ = process.env.TZ || "Asia/Ho_Chi_Minh";
+
 import "dotenv/config";
 
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import authRoutes from "./modules/auth/auth.routes";
-import auditLogRoutes from "./modules/audit-logs/audit-log.routes";
-import customerRoutes from "./modules/customers/customer.routes";
-import inventoryCheckRoutes from "./modules/inventory-checks/inventory-check.routes";
-import inventoryRoutes from "./modules/inventory/inventory.routes";
-import loyaltyRoutes from "./modules/loyalty/loyalty.routes";
-import orderRoutes from "./modules/orders/order.routes";
-import returnRoutes from "./modules/returns/return.routes";
-import returnPolicyRoutes from "./modules/returns/return-policy.routes";
-import shiftRoutes from "./modules/shifts/shift.routes";
-import rbacRoutes from "./modules/rbac/rbac.routes";
-import supplierRoutes from "./modules/suppliers/supplier.routes";
-import purchaseOrderRoutes from "./modules/purchase-orders/purchase-order.routes";
-import reportRoutes from "./modules/reports/report.routes";
-import userRoutes from "./modules/users/user.routes";
-import brandRoutes from "./modules/brands/brand.routes";
-import categoryRoutes from "./modules/categories/category.routes";
-import productRoutes from "./modules/products/product.routes";
-import disposalRoutes from "./modules/disposals/disposal.routes";
-import promotionRoutes from "./modules/promotions/promotion.routes";
-
 import prisma from "./config/prisma";
+import { apiRouter } from "./api";
+import { UPLOAD_ROOT, UPLOAD_URL_PREFIX } from "./api/catalog";
 
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 
-// Endpoint kiểm tra hệ thống
 app.get("/api/health", async (_req: Request, res: Response) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -41,61 +24,28 @@ app.get("/api/health", async (_req: Request, res: Response) => {
   }
 });
 
-// 2. GẮN CÁC ROUTE NGHIỆP VỤ TẠI ĐÂY (trước 404)
-app.use("/api/v1/auth", authRoutes);
-app.use("/api/v1/audit-logs", auditLogRoutes);
-app.use("/api/v1/customers", customerRoutes);
-app.use("/api/v1/inventory-checks", inventoryCheckRoutes);
-app.use("/api/v1/inventory", inventoryRoutes);
-app.use("/api/v1/loyalty-config", loyaltyRoutes);
-app.use("/api/v1/orders", orderRoutes);
-app.use("/api/v1/returns", returnRoutes);
-app.use("/api/v1/return-policies", returnPolicyRoutes);
-app.use("/api/v1/shifts", shiftRoutes);
-app.use("/api/v1/disposals", disposalRoutes);
-app.use("/api/v1/users", userRoutes);
-app.use("/api/v1/rbac", rbacRoutes);
-app.use("/api/v1/categories", categoryRoutes);
-app.use("/api/v1/brands", brandRoutes);
-app.use("/api/v1/products", productRoutes);
-app.use("/api/v1/suppliers", supplierRoutes);
-app.use("/api/v1/purchase-orders", purchaseOrderRoutes);
-app.use("/api/v1/reports", reportRoutes);
-app.use("/api/v1/vouchers", promotionRoutes);
+// Ảnh sản phẩm đã tải lên
+app.use(UPLOAD_URL_PREFIX, express.static(UPLOAD_ROOT, { fallthrough: false }));
 
-// Middleware xử lý 404 (Không tìm thấy route)
-app.use((_req: Request, res: Response) => {
-  res.status(404).json({ success: false, message: "Not Found" });
+app.use("/api/v1", apiRouter);
+
+app.use((req: Request, res: Response) => {
+  res.status(404).json({ success: false, errorCode: "COMMON_NOT_FOUND", message: `Không có API ${req.method} ${req.path}` });
 });
 
-// Middleware bắt lỗi tập trung (Bao gồm lỗi Zod validation và Database)
+// Lỗi ngoài router (JSON sai cú pháp, file tĩnh không có...)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error(err);
-
-  // Xử lý nếu là lỗi Validate Zod
-  if (typeof err === "object" && err !== null && "name" in err && (err as any).name === "ZodError") {
-    const issues = "issues" in err && Array.isArray(err.issues) ? err.issues : [];
-    return res.status(422).json({
-      success: false,
-      errorCode: "VALIDATION_ERROR",
-      message: issues[0]?.message ?? "Dữ liệu không hợp lệ",
-    });
+  const e = err as { type?: string; status?: number; statusCode?: number; message?: string };
+  if (e?.type === "entity.parse.failed") {
+    return res.status(400).json({ success: false, errorCode: "COMMON_VALIDATION_FAILED", message: "Body không phải JSON hợp lệ" });
   }
-
-  // Xử lý lỗi nghiệp vụ có gán statusCode
-  const customErr = err as { statusCode?: number; errorCode?: string; message?: string };
-  const statusCode = customErr.statusCode ?? 500;
-  const message = err instanceof Error ? err.message : (customErr.message ?? "Internal Server Error");
-
-  res.status(statusCode).json({
-    success: false,
-    errorCode: customErr.errorCode ?? "INTERNAL_SERVER_ERROR",
-    message,
-  });
+  const status = e?.status ?? e?.statusCode ?? 500;
+  if (status === 404) return res.status(404).json({ success: false, errorCode: "COMMON_NOT_FOUND", message: "Không tìm thấy tài nguyên" });
+  console.error(err);
+  return res.status(status).json({ success: false, errorCode: "COMMON_INTERNAL_ERROR", message: e?.message ?? "Lỗi máy chủ" });
 });
 
 const PORT = Number(process.env.PORT ?? 3000);
-
 app.listen(PORT, () => {
   console.log(`Server listening on http://localhost:${PORT}`);
 });
