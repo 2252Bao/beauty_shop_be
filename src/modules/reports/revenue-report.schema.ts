@@ -57,19 +57,19 @@ export const reportDateQuerySchema = z.object({
   { message: "Ngày bắt đầu không được lớn hơn ngày kết thúc", path: ["fromDate"] },
 );
 
-export const salesReportQuerySchema = reportDateQuerySchema.extend({
+export const salesReportQuerySchema = reportDateQuerySchema.safeExtend({
   shiftId: z.coerce.number().int().positive().optional(),
   shift_id: z.coerce.number().int().positive().optional(),
   cashierId: z.coerce.number().int().positive().optional(),
   cashier_id: z.coerce.number().int().positive().optional(),
 });
 
-export const purchasesReportQuerySchema = reportDateQuerySchema.extend({
+export const purchasesReportQuerySchema = reportDateQuerySchema.safeExtend({
   supplierCode: z.string().trim().min(1).max(50).optional(),
   supplier_code: z.string().trim().min(1).max(50).optional(),
 });
 
-export const productReportQuerySchema = reportDateQuerySchema.extend({
+export const productReportQuerySchema = reportDateQuerySchema.safeExtend({
   type: z.enum(["TOP_SELLING", "SLOW_MOVING"]).default("TOP_SELLING"),
 });
 
@@ -82,7 +82,7 @@ export const comparisonQuerySchema = z.object({
   { message: "Ngày bắt đầu không được lớn hơn ngày kết thúc", path: ["fromDate"] },
 );
 
-export const reportExportQuerySchema = reportDateQuerySchema.extend({
+export const reportExportQuerySchema = reportDateQuerySchema.safeExtend({
   format: z.literal("XLSX"),
   period: periodSchema.optional(),
 });
