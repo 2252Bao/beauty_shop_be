@@ -54,6 +54,32 @@ type OrderTotals = {
   totalAmount: Prisma.Decimal;
 };
 
+type PromotionEngineSnapshot = {
+  tier1ItemDiscount: {
+    promotions: Array<{ code: string; discountAmount: number }>;
+    discountAmount: number;
+  };
+  tier2BuyXGetY: {
+    promotions: Array<{ code: string; buyQuantity: number; giftSku: string; giftQuantity: number }>;
+    gifts: Array<{ sku: string; quantity: number; giftTier: 2 }>;
+  };
+  tier3OrderTier: {
+    promotionCode: string | null;
+    stepMinOrderValue: number;
+    discountPercent: number;
+    discountAmount: number;
+  };
+  tier4ThresholdGift: {
+    promotions: Array<{ code: string; thresholdAmount: number }>;
+    gifts: Array<{ sku: string; quantity: number; giftTier: 4 }>;
+  };
+  voucher: {
+    code: string | null;
+    discountAmount: number;
+  };
+  totalPromotionDiscount: number;
+};
+
 function serviceError(statusCode: number, errorCode: string, message: string) {
   return Object.assign(new Error(message), { statusCode, errorCode });
 }
@@ -220,6 +246,7 @@ export class OrderService {
           discountAmount: calculation.totals.discountAmount,
           taxAmount: calculation.totals.taxAmount,
           totalAmount: calculation.totals.totalAmount,
+          promotionSnapshot: calculation.response.promotionEngine,
           status: input.saveAsDraft ? "DRAFT" : "WAITING_FOR_PAYMENT",
         },
       });
@@ -238,6 +265,10 @@ export class OrderService {
             taxRate: line.product.taxRate,
             taxAmount: line.taxAmount,
             lineType: "NORMAL",
+            isGift: false,
+            giftTier: null,
+            promotionCode: input.voucherCode?.trim().toUpperCase() ?? null,
+            originalUnitPrice: line.product.retailPrice,
             lineDiscount: line.lineDiscount,
             tierDiscount: line.tierDiscount,
             orderDiscount: line.orderDiscount,
@@ -261,6 +292,70 @@ export class OrderService {
         });
       }
 
+      for (const gift of [
+        ...calculation.response.promotionEngine.tier2BuyXGetY.gifts,
+        ...calculation.response.promotionEngine.tier4ThresholdGift.gifts,
+      ]) {
+        const giftProduct = await tx.product.findUnique({
+          where: { sku: gift.sku },
+          include: {
+            batches: {
+              where: { expDate: { gte: new Date() }, lockedByCheckId: null },
+              orderBy: [{ expDate: "asc" }, { id: "asc" }],
+            },
+          },
+        });
+        if (!giftProduct) continue;
+        let remainingGiftQty = gift.quantity;
+        for (const batch of giftProduct.batches) {
+          if (remainingGiftQty <= 0) break;
+          const available = batch.onHandQty - batch.warehouseQuantity - batch.blockedQty;
+          if (available <= 0) continue;
+          const giftQty = Math.min(available, remainingGiftQty);
+          await tx.orderDetail.create({
+            data: {
+              orderId: order.id,
+              productId: giftProduct.id,
+              batchId: batch.id,
+              quantity: giftQty,
+              sourceLocation: "DISPLAY",
+              unitPrice: new Prisma.Decimal(0),
+              originalUnitPrice: giftProduct.retailPrice,
+              costPrice: batch.costPrice,
+              taxRate: giftProduct.taxRate,
+              taxAmount: new Prisma.Decimal(0),
+              lineType: "GIFT",
+              isGift: true,
+              giftTier: gift.giftTier,
+              promotionCode: giftProduct.sku,
+              lineDiscount: new Prisma.Decimal(0),
+              tierDiscount: new Prisma.Decimal(0),
+              orderDiscount: new Prisma.Decimal(0),
+              pointsDiscount: new Prisma.Decimal(0),
+              lineTotal: new Prisma.Decimal(0),
+            },
+          });
+          items.push({
+            orderDetailId: null,
+            sku: giftProduct.sku,
+            batchId: batch.id,
+            lotCode: batch.lotCode,
+            quantity: giftQty,
+            sourceLocation: "DISPLAY",
+            unitPrice: 0,
+            originalUnitPrice: giftProduct.retailPrice.toNumber(),
+            isGift: true,
+            giftTier: gift.giftTier,
+            lineDiscount: 0,
+            tierDiscount: 0,
+            orderDiscount: 0,
+            pointsDiscount: 0,
+            lineTotal: 0,
+          });
+          remainingGiftQty -= giftQty;
+        }
+      }
+
       return {
         orderCode: order.orderCode,
         shiftId: order.shiftId,
@@ -268,6 +363,9 @@ export class OrderService {
         items,
         ...this.serializeTotals(calculation.totals),
         pointsUsed: order.pointsUsed,
+        loyaltyPoints: calculation.response.loyaltyPoints,
+        vatAmount: calculation.totals.taxAmount.toNumber(),
+        promotionEngine: calculation.response.promotionEngine,
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
@@ -781,11 +879,31 @@ export class OrderService {
       });
     }
     const lineDiscountAmount = money(0);
+    const fourTier = await this.calculateFourTierPromotions(
+      db,
+      pricedLines,
+      subtotalAmount,
+      input.voucherCode?.trim().toUpperCase() ?? null,
+    );
+    const allocatedTier3Discounts = allocateAmount(
+      fourTier.tier3Discount,
+      pricedLines.map((line) => line.grossAmount.minus(line.lineDiscount).minus(line.tierDiscount)),
+    );
+    pricedLines.forEach((line, index) => {
+      line.tierDiscount = line.tierDiscount.plus(allocatedTier3Discounts[index]);
+    });
     const tierDiscountAmount = money(pricedLines.reduce(
       (sum, line) => sum.plus(line.tierDiscount),
       money(0),
     ));
-    const voucherBase = subtotalAmount.minus(lineDiscountAmount).minus(tierDiscountAmount);
+    const lineDiscountAmountAfterTier1 = money(pricedLines.reduce(
+      (sum, line) => sum.plus(line.lineDiscount),
+      money(0),
+    ));
+    const tier3Base = subtotalAmount
+      .minus(lineDiscountAmountAfterTier1)
+      .minus(tierDiscountAmount);
+    const voucherBase = tier3Base.minus(fourTier.tier3Discount);
 
     const promotion = input.voucherCode
       ? await this.getValidVoucher(db, input.voucherCode, customer, subtotalAmount)
@@ -800,6 +918,7 @@ export class OrderService {
     pricedLines.forEach((line, index) => {
       line.orderDiscount = allocatedOrderDiscounts[index];
     });
+    fourTier.engineSnapshot.voucher.discountAmount = orderDiscountAmount.toNumber();
 
     const pointsDiscountAmount = money(new Prisma.Decimal(input.pointsUsed).mul(POINT_VALUE_VND));
     const afterPromotions = voucherBase.minus(orderDiscountAmount);
@@ -853,8 +972,14 @@ export class OrderService {
       throw serviceError(422, "POS_ORDER_AMOUNT_INVALID", "Tổng giá trị đơn hàng vượt giới hạn cho phép");
     }
     const discountAmount = money(
-      lineDiscountAmount.plus(tierDiscountAmount).plus(orderDiscountAmount).plus(pointsDiscountAmount),
+      lineDiscountAmountAfterTier1
+        .plus(tierDiscountAmount)
+        .plus(fourTier.tier3Discount)
+        .plus(orderDiscountAmount)
+        .plus(pointsDiscountAmount),
     );
+    fourTier.engineSnapshot.totalPromotionDiscount =
+      lineDiscountAmountAfterTier1.plus(fourTier.tier3Discount).plus(orderDiscountAmount).toNumber();
     const totals: OrderTotals = {
       subtotalAmount,
       lineDiscountAmount,
@@ -890,6 +1015,9 @@ export class OrderService {
       response: {
         ...this.serializeTotals(totals),
         pointsUsed: input.pointsUsed,
+          loyaltyPoints: earnedPoints,
+          vatAmount: totals.taxAmount.toNumber(),
+          promotionEngine: fourTier.engineSnapshot,
         earnedPoints,
         items: [...itemsBySku.values()].map((item) => ({
           sku: item.sku,
@@ -899,6 +1027,147 @@ export class OrderService {
           lineTotal: money(item.lineTotal).toNumber(),
         })),
       },
+    };
+  }
+
+  private async calculateFourTierPromotions(
+    db: DbClient,
+    pricedLines: PricedLine[],
+    subtotalAmount: Prisma.Decimal,
+    voucherCode: string | null,
+  ) {
+    const now = new Date();
+    const promotions = await db.promotion.findMany({
+      where: {
+        status: "ACTIVE",
+        promotionTier: { in: [1, 2, 3, 4] },
+        startAt: { lte: now },
+        endAt: { gte: now },
+      },
+      include: {
+        items: { include: { product: { select: { id: true, sku: true, retailPrice: true } } } },
+        steps: true,
+      },
+      orderBy: [{ promotionTier: "asc" }, { id: "asc" }],
+    });
+
+    let tier1Discount = money(0);
+    const tier1Promotions: Array<{ code: string; discountAmount: number }> = [];
+    for (const promotion of promotions.filter((item) => item.promotionTier === 1)) {
+      let promotionCode = promotion.voucherCode ?? `PROMO_${promotion.id}`;
+      let promotionDiscount = money(0);
+      for (const line of pricedLines) {
+        const item = promotion.items.find((candidate) =>
+          candidate.product.id === line.product.id && candidate.role === "TARGET");
+        if (!item) continue;
+        const eligibleQty = line.quantity;
+        const discount = promotion.discountType === "PERCENT"
+          ? money(line.grossAmount.mul(promotion.discountValue ?? 0).div(100))
+          : money(promotion.discountValue ?? 0).mul(Math.min(eligibleQty, item.quantity));
+        const lineDiscount = discount.lessThan(line.grossAmount) ? discount : line.grossAmount;
+        line.lineDiscount = line.lineDiscount.plus(lineDiscount);
+        promotionDiscount = promotionDiscount.plus(lineDiscount);
+      }
+      if (promotionDiscount.greaterThan(0)) {
+        tier1Discount = tier1Discount.plus(promotionDiscount);
+        tier1Promotions.push({ code: promotionCode, discountAmount: promotionDiscount.toNumber() });
+      }
+    }
+
+    const tier2Gifts: Array<{ sku: string; quantity: number; giftTier: 2 }> = [];
+    const tier2Promotions: Array<{ code: string; buyQuantity: number; giftSku: string; giftQuantity: number }> = [];
+    for (const promotion of promotions.filter((item) => item.promotionTier === 2)) {
+      if (!promotion.buySku || !promotion.giftSku || !promotion.buyQuantity) continue;
+      const boughtQty = pricedLines
+        .filter((line) => line.product.sku === promotion.buySku)
+        .reduce((sum, line) => sum + line.quantity, 0);
+      if (boughtQty < promotion.buyQuantity) continue;
+      const giftQuantity = promotion.isRepeatable
+        ? Math.floor(boughtQty / promotion.buyQuantity) * (promotion.maxQuantity ?? 1)
+        : Math.min(promotion.maxQuantity ?? 1, 1);
+      const existing = tier2Gifts.find((gift) => gift.sku === promotion.giftSku);
+      if (existing) existing.quantity += giftQuantity;
+      else tier2Gifts.push({ sku: promotion.giftSku, quantity: giftQuantity, giftTier: 2 });
+      tier2Promotions.push({
+        code: promotion.voucherCode ?? `PROMO_${promotion.id}`,
+        buyQuantity: promotion.buyQuantity,
+        giftSku: promotion.giftSku,
+        giftQuantity,
+      });
+    }
+
+    const tier3Base = subtotalAmount.minus(tier1Discount);
+    let tier3Discount = money(0);
+    let tier3PromotionCode: string | null = null;
+    let tier3StepMinOrderValue = 0;
+    let tier3DiscountPercent = 0;
+    const tier3Promotions = promotions.filter((item) => item.promotionTier === 3);
+    for (const promotion of tier3Promotions) {
+      const step = [...promotion.steps]
+        .filter((candidate) => tier3Base.greaterThanOrEqualTo(candidate.minOrderValue))
+        .sort((left, right) => right.minOrderValue.comparedTo(left.minOrderValue))[0];
+      if (!step) continue;
+      const percent = step.discountType === "PERCENT" ? step.discountValue : new Prisma.Decimal(0);
+      const discount = step.discountType === "PERCENT"
+        ? money(tier3Base.mul(percent).div(100))
+        : money(step.discountValue);
+      const candidateDiscount = step.maxDiscountAmount && discount.greaterThan(step.maxDiscountAmount)
+        ? money(step.maxDiscountAmount)
+        : discount;
+      if (candidateDiscount.greaterThan(tier3Discount)) {
+        tier3Discount = candidateDiscount.lessThan(tier3Base) ? candidateDiscount : tier3Base;
+        tier3PromotionCode = promotion.voucherCode ?? `PROMO_${promotion.id}`;
+        tier3StepMinOrderValue = step.minOrderValue.toNumber();
+        tier3DiscountPercent = percent.toNumber();
+      }
+    }
+
+    const tier4Gifts: Array<{ sku: string; quantity: number; giftTier: 4 }> = [];
+    const tier4Promotions: Array<{ code: string; thresholdAmount: number }> = [];
+    for (const promotion of promotions.filter((item) => item.promotionTier === 4)) {
+      const threshold = promotion.thresholdAmount ?? money(0);
+      if (!promotion.giftSku || tier3Base.minus(tier3Discount).lessThan(threshold)) continue;
+      const existing = tier4Gifts.find((gift) => gift.sku === promotion.giftSku);
+      if (existing) existing.quantity += promotion.maxQuantity ?? 1;
+      else tier4Gifts.push({ sku: promotion.giftSku, quantity: promotion.maxQuantity ?? 1, giftTier: 4 });
+      tier4Promotions.push({
+        code: promotion.voucherCode ?? `PROMO_${promotion.id}`,
+        thresholdAmount: threshold.toNumber(),
+      });
+    }
+
+    const engineSnapshot: PromotionEngineSnapshot = {
+      tier1ItemDiscount: {
+        promotions: tier1Promotions,
+        discountAmount: tier1Discount.toNumber(),
+      },
+      tier2BuyXGetY: {
+        promotions: tier2Promotions,
+        gifts: tier2Gifts,
+      },
+      tier3OrderTier: {
+        promotionCode: tier3PromotionCode,
+        stepMinOrderValue: tier3StepMinOrderValue,
+        discountPercent: tier3DiscountPercent,
+        discountAmount: tier3Discount.toNumber(),
+      },
+      tier4ThresholdGift: {
+        promotions: tier4Promotions,
+        gifts: tier4Gifts,
+      },
+      voucher: {
+        code: voucherCode,
+        discountAmount: 0,
+      },
+      totalPromotionDiscount: tier1Discount.plus(tier3Discount).toNumber(),
+    };
+
+    return {
+      tier1Discount,
+      tier3Discount,
+      tier2Gifts,
+      tier4Gifts,
+      engineSnapshot,
     };
   }
 

@@ -27,6 +27,16 @@ function toDto(promotion: any) {
     usageLimit: promotion.usageLimit,
     limitPerCustomer: promotion.limitPerCustomer,
     maxQuantity: promotion.maxQuantity,
+    promotionTier: promotion.promotionTier,
+    thresholdAmount: promotion.thresholdAmount ? promotion.thresholdAmount.toNumber() : null,
+    buySku: promotion.buySku,
+    giftSku: promotion.giftSku,
+    buyQuantity: promotion.buyQuantity,
+    items: (promotion.items ?? []).map((item: any) => ({
+      sku: item.product.sku,
+      role: item.role,
+      quantity: item.quantity,
+    })),
     steps: (promotion.steps ?? []).map((step: any) => ({
       minOrderValue: step.minOrderValue.toNumber(),
       discountType: step.discountType,
@@ -82,6 +92,7 @@ export class PromotionService {
           customer: { select: { customerCode: true } },
           minTier: { select: { tierCode: true } },
           steps: true,
+          items: { include: { product: { select: { sku: true } } } },
           _count: { select: { ordersWon: true } },
         },
       }),
@@ -158,7 +169,15 @@ export class PromotionService {
     if (existing && voucherCode !== existing.voucherCode) {
       throw error(409, "PROM_VOUCHER_FIELD_LOCKED", "Không được đổi mã voucher sau khi tạo");
     }
-    if (!voucherCode && input.promotionType !== "BUY_X_GET_Y" && input.promotionType !== "COMBO") {
+    if (!voucherCode
+      && ![
+        "BUY_X_GET_Y",
+        "COMBO",
+        "TIER_1_ITEM_DISCOUNT",
+        "TIER_2_BUY_X_GET_Y",
+        "TIER_3_ORDER_TIER",
+        "TIER_4_THRESHOLD_GIFT",
+      ].includes(input.promotionType)) {
       throw error(422, "PROM_VOUCHER_CODE_REQUIRED", "Voucher bắt buộc có mã");
     }
     if (voucherCode) {
@@ -177,6 +196,24 @@ export class PromotionService {
       : null;
     if (input.minTierCode && !minTier) throw error(422, "CUS_TIER_INVALID", "Hạng thẻ tối thiểu không hợp lệ");
 
+    const itemSkuList = [...new Set([
+      ...input.items.map((item) => item.sku),
+      ...(input.buySku ? [input.buySku] : []),
+      ...(input.giftSku ? [input.giftSku] : []),
+    ])];
+    const itemProducts = itemSkuList.length
+      ? await prisma.product.findMany({
+          where: { sku: { in: itemSkuList } },
+          select: { id: true, sku: true },
+        })
+      : [];
+    const productBySku = new Map(itemProducts.map((product) => [product.sku, product]));
+    for (const sku of itemSkuList) {
+      if (!productBySku.has(sku)) {
+        throw error(404, "PROD_NOT_FOUND", `Không tìm thấy sản phẩm ${sku}`);
+      }
+    }
+
     const data = {
       promotionName: input.promotionName,
       description: input.description ?? null,
@@ -194,6 +231,16 @@ export class PromotionService {
       usageLimit: input.usageLimit ?? null,
       limitPerCustomer: input.limitPerCustomer ?? null,
       maxQuantity: input.maxQuantity ?? null,
+      promotionTier: input.promotionTier
+        ?? (input.promotionType === "TIER_1_ITEM_DISCOUNT" ? 1
+          : input.promotionType === "TIER_2_BUY_X_GET_Y" ? 2
+          : input.promotionType === "TIER_3_ORDER_TIER" ? 3
+          : input.promotionType === "TIER_4_THRESHOLD_GIFT" ? 4
+          : null),
+      thresholdAmount: input.thresholdAmount == null ? null : new Prisma.Decimal(input.thresholdAmount),
+      buySku: input.buySku ?? null,
+      giftSku: input.giftSku ?? null,
+      buyQuantity: input.buyQuantity ?? null,
     };
 
     return prisma.$transaction(async (tx) => {
@@ -211,6 +258,22 @@ export class PromotionService {
                   maxDiscountAmount: step.maxDiscountAmount == null ? null : new Prisma.Decimal(step.maxDiscountAmount),
                 })),
               },
+              items: {
+                deleteMany: {},
+                create: [
+                  ...input.items.map((item) => ({
+                    productId: productBySku.get(item.sku)!.id,
+                    role: item.role,
+                    quantity: item.quantity,
+                  })),
+                  ...(input.buySku
+                    ? [{ productId: productBySku.get(input.buySku)!.id, role: "BUY", quantity: input.buyQuantity ?? 1 }]
+                    : []),
+                  ...(input.giftSku
+                    ? [{ productId: productBySku.get(input.giftSku)!.id, role: "GIFT", quantity: 1 }]
+                    : []),
+                ],
+              },
             },
             include: { customer: true, minTier: true, steps: true },
           })
@@ -227,6 +290,21 @@ export class PromotionService {
                   maxDiscountAmount: step.maxDiscountAmount == null ? null : new Prisma.Decimal(step.maxDiscountAmount),
                 })),
               },
+              items: {
+                create: [
+                  ...input.items.map((item) => ({
+                    productId: productBySku.get(item.sku)!.id,
+                    role: item.role,
+                    quantity: item.quantity,
+                  })),
+                  ...(input.buySku
+                    ? [{ productId: productBySku.get(input.buySku)!.id, role: "BUY", quantity: input.buyQuantity ?? 1 }]
+                    : []),
+                  ...(input.giftSku
+                    ? [{ productId: productBySku.get(input.giftSku)!.id, role: "GIFT", quantity: 1 }]
+                    : []),
+                ],
+              },
             },
             include: { customer: true, minTier: true, steps: true },
           });
@@ -242,7 +320,11 @@ export class PromotionService {
   }
 
   async setStatus(voucherCode: string, status: "ACTIVE" | "PAUSED" | "CANCELLED", ctx: AuditContext) {
-    const promotion = await prisma.promotion.findUnique({ where: { voucherCode } });
+    let promotion = await prisma.promotion.findUnique({ where: { voucherCode } });
+    if (!promotion && /^PROMO_\d+$/.test(voucherCode)) {
+      const id = Number(voucherCode.slice("PROMO_".length));
+      promotion = await prisma.promotion.findUnique({ where: { id } });
+    }
     if (!promotion) throw error(404, "PROM_VOUCHER_NOT_FOUND", "Không tìm thấy voucher");
     const now = new Date();
     if (status === "ACTIVE" && now > promotion.endAt) {

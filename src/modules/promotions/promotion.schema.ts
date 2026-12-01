@@ -14,6 +14,10 @@ export const listPromotionsQuerySchema = z.object({
     "BUY_X_GET_Y",
     "COMBO",
     "STEP_DISCOUNT",
+    "TIER_1_ITEM_DISCOUNT",
+    "TIER_2_BUY_X_GET_Y",
+    "TIER_3_ORDER_TIER",
+    "TIER_4_THRESHOLD_GIFT",
   ]).optional(),
   minTierCode: z.string().trim().toUpperCase().optional(),
   fromDate: z.string().date().optional(),
@@ -33,6 +37,10 @@ export const promotionBodySchema = z.object({
     "BUY_X_GET_Y",
     "COMBO",
     "STEP_DISCOUNT",
+    "TIER_1_ITEM_DISCOUNT",
+    "TIER_2_BUY_X_GET_Y",
+    "TIER_3_ORDER_TIER",
+    "TIER_4_THRESHOLD_GIFT",
   ]),
   voucherCode: z.string().trim().min(1).max(50).optional().nullable(),
   customerCode: z.string().trim().min(1).max(50).optional().nullable(),
@@ -47,6 +55,16 @@ export const promotionBodySchema = z.object({
   usageLimit: z.number().int().positive().optional().nullable(),
   limitPerCustomer: z.number().int().positive().optional().nullable(),
   maxQuantity: z.number().int().positive().optional().nullable(),
+  promotionTier: z.number().int().min(1).max(4).optional().nullable(),
+  thresholdAmount: z.number().finite().nonnegative().optional().nullable(),
+  buySku: z.string().trim().min(1).max(50).optional().nullable(),
+  giftSku: z.string().trim().min(1).max(50).optional().nullable(),
+  buyQuantity: z.number().int().positive().optional().nullable(),
+  items: z.array(z.object({
+    sku: z.string().trim().min(1).max(50),
+    role: z.enum(["BUY", "GIFT", "TARGET"]).default("TARGET"),
+    quantity: z.number().int().positive().default(1),
+  })).optional().default([]),
   steps: z.array(z.object({
     minOrderValue: z.number().finite().nonnegative(),
     discountType: z.enum(["PERCENT", "FIXED_AMOUNT"]),
@@ -71,6 +89,22 @@ export const promotionBodySchema = z.object({
     && input.discountValue !== undefined
     && input.discountValue > 100) {
     ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Giảm theo phần trăm không được vượt 100%" });
+  }
+  if (input.promotionType === "TIER_2_BUY_X_GET_Y") {
+    if (!input.buySku || !input.giftSku || !input.buyQuantity) {
+      ctx.addIssue({ code: "custom", path: ["promotionTier"], message: "Tầng 2 cần buySku, giftSku và buyQuantity" });
+    }
+  }
+  if (input.promotionType === "TIER_4_THRESHOLD_GIFT") {
+    if (!input.thresholdAmount || !input.giftSku) {
+      ctx.addIssue({ code: "custom", path: ["promotionTier"], message: "Tầng 4 cần thresholdAmount và giftSku" });
+    }
+  }
+  if (input.promotionType === "TIER_1_ITEM_DISCOUNT" && input.items.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["items"], message: "Tầng 1 cần ít nhất một SKU giảm giá" });
+  }
+  if (input.promotionType === "TIER_3_ORDER_TIER" && input.steps.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["steps"], message: "Tầng 3 cần ít nhất một bậc giảm theo tổng đơn" });
   }
 });
 
