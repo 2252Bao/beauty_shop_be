@@ -26,7 +26,8 @@ type LoadedReturnOrder = Prisma.OrderGetPayload<{
   include: {
     customer: { include: { tier: true } };
     policy: { include: { rules: true } };
-    orderDetails: { include: { batch: true } };
+    orderDetails: { include: { batch: true; product: true } };
+    orderPromotion: true;
   };
 }>;
 
@@ -89,7 +90,13 @@ export class ReturnService {
         throw serviceError(422, "POS_RETURN_POLICY_VIOLATED", "Vi phạm chính sách đổi trả");
       }
       const returnDetails = await this.validateReturnItems(tx, order, input.returnItems, reason, rule);
-      const refundAmount = money(returnDetails.reduce((sum, item) => sum.plus(item.refundAmount), money(0)));
+      const reconciliation = await this.reconcilePromotionReturn(
+        tx,
+        order,
+        input.returnItems,
+        input.returnedGifts,
+      );
+      const refundAmount = money(reconciliation.finalRefundAmount);
       const customerSpendReversedAt = order.customer ? new Date() : null;
       if (order.customer) {
         await this.reverseCustomerSpend(tx, order.customer.id, refundAmount);
@@ -121,6 +128,8 @@ export class ReturnService {
           policyId: order.policyId,
           returnReason: reason,
           totalRefundAmount: refundAmount,
+          returnedGifts: input.returnedGifts,
+          promotionReconciliation: reconciliation as never,
           exchangeCreditAmount,
           inventoryRestockedAt: new Date(),
           customerSpendReversedAt,
@@ -247,6 +256,10 @@ export class ReturnService {
               taxRate: line.product.taxRate,
               taxAmount: line.taxAmount,
               lineType: "NORMAL",
+              isGift: false,
+              giftTier: null,
+              promotionCode: null,
+              originalUnitPrice: line.product.retailPrice,
               lineDiscount: line.lineDiscount,
               tierDiscount: line.tierDiscount,
               orderDiscount: line.orderDiscount,
@@ -265,6 +278,7 @@ export class ReturnService {
         customerMustPay: money(calculation.totals.totalAmount.minus(exchangeCreditAmount)).toNumber(),
         status: exchangeOrder.status,
         refundBalance: refundBalance.toNumber(),
+        promotionReconciliation: reconciliation,
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
@@ -359,10 +373,11 @@ export class ReturnService {
         throw serviceError(422, "POS_RETURN_POLICY_VIOLATED", "Vi phạm chính sách đổi trả");
       }
       const details = await this.validateReturnItems(tx, order, input.items, input.returnReason, rule);
+      const reconciliation = await this.reconcilePromotionReturn(tx, order, input.items, input.returnedGifts);
       const requiresApproval = input.returnReason === "CHANGE_OF_MIND"
         || (rule.approverRole !== null && !userRoles.includes(rule.approverRole));
       const status = requiresApproval ? "WAITING_APPROVAL" : "WAITING_FOR_REFUND";
-      const refundAmount = money(details.reduce((sum, item) => sum.plus(item.refundAmount), money(0)));
+      const refundAmount = money(reconciliation.finalRefundAmount);
       const record = await tx.returnOrder.create({
         data: {
           returnCode: returnCode(),
@@ -372,6 +387,8 @@ export class ReturnService {
           policyId: order.policyId,
           returnReason: input.returnReason,
           totalRefundAmount: refundAmount,
+          returnedGifts: input.returnedGifts,
+          promotionReconciliation: reconciliation as never,
           status,
           details: {
             create: details.map((item) => ({
@@ -399,6 +416,7 @@ export class ReturnService {
         status: record.status,
         returnReason: record.returnReason,
         totalRefundAmount: record.totalRefundAmount.toNumber(),
+        promotionReconciliation: reconciliation,
         requiresApproval,
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -452,6 +470,8 @@ export class ReturnService {
           ? money(item.totalRefundAmount.minus(item.exchangeCreditAmount)).toNumber()
           : 0,
         status: item.status,
+        returnedGifts: item.returnedGifts,
+        promotionReconciliation: item.promotionReconciliation,
         createdAt: item.createdAt,
       })),
       page: query.page,
@@ -491,6 +511,8 @@ export class ReturnService {
         : 0,
       refundMethod: item.refundMethod,
       pointsRevoked: item.pointsRevoked,
+      returnedGifts: item.returnedGifts,
+      promotionReconciliation: item.promotionReconciliation,
       createdAt: item.createdAt,
       items: item.details.map((detail) => ({
         orderDetailId: Number(detail.orderDetailId),
@@ -510,7 +532,20 @@ export class ReturnService {
     approvedBy: number,
   ) {
     return prisma.$transaction(async (tx) => {
-      const item = await tx.returnOrder.findUnique({ where: { returnCode: code } });
+      const item = await tx.returnOrder.findUnique({
+        where: { returnCode: code },
+        include: {
+          originalOrder: {
+            include: {
+              customer: { include: { tier: true } },
+              policy: { include: { rules: true } },
+              orderPromotion: true,
+              orderDetails: { include: { batch: true, product: true } },
+            },
+          },
+          details: true,
+        },
+      });
       if (!item) throw serviceError(404, "POS_RETURN_NOT_FOUND", "Không tìm thấy phiếu đổi trả");
       if (item.status !== "WAITING_APPROVAL") {
         throw serviceError(409, "POS_RETURN_NOT_PENDING_APPROVAL", "Phiếu đổi trả không còn chờ duyệt");
@@ -526,6 +561,37 @@ export class ReturnService {
           rejectReason: decision === "REJECT" ? (note ?? "Không được phê duyệt") : null,
         },
       });
+      if (decision === "APPROVE") {
+        const reconcileItems = item.details.map((detail) => ({
+          orderDetailId: Number(detail.orderDetailId),
+          quantity: detail.quantity,
+          itemCondition: detail.itemCondition as "INTACT" | "DAMAGED_OR_OPENED",
+        }));
+        const reconciliation = await this.reconcilePromotionReturn(
+          tx,
+          item.originalOrder,
+          reconcileItems,
+          [],
+        );
+        if (reconciliation.voucherRestored && item.originalOrder.orderPromotionId) {
+          const promotion = await tx.promotion.findUnique({
+            where: { id: item.originalOrder.orderPromotionId },
+            select: { id: true, status: true, endAt: true },
+          });
+          if (promotion?.status === "ACTIVE" && new Date() <= promotion.endAt) {
+            await tx.order.update({
+              where: { id: item.originalOrderId },
+              data: { orderPromotionId: null },
+            });
+          }
+        }
+        await tx.returnOrder.update({
+          where: { id: item.id },
+          data: {
+            promotionReconciliation: reconciliation as never,
+          },
+        });
+      }
       return { returnCode: item.returnCode, status };
     });
   }
@@ -575,7 +641,10 @@ export class ReturnService {
         where: { returnCode: code },
         include: {
           originalOrder: {
-            include: { customer: true, orderDetails: true },
+            include: {
+              customer: true,
+              orderDetails: { include: { product: true, batch: true } },
+            },
           },
           details: true,
           policy: true,
@@ -610,7 +679,42 @@ export class ReturnService {
         throw serviceError(422, "POS_REFUND_NOT_ALLOWED", "Chính sách chỉ cho đổi hàng, không hoàn tiền");
       }
 
-      const refundAmount = money(item.totalRefundAmount.minus(item.exchangeCreditAmount));
+      let giftDeduction = money(0);
+      const returnedGifts = Array.isArray(item.returnedGifts)
+        ? item.returnedGifts as Array<{ sku: string; quantity: number; condition: "INTACT" | "DAMAGED" | "NOT_RETURNED" }>
+        : [];
+      for (const gift of returnedGifts) {
+        const giftDetail = item.originalOrder.orderDetails.find((detail) =>
+          detail.isGift && detail.product.sku === gift.sku);
+        if (!giftDetail) continue;
+        if (gift.condition === "INTACT") {
+          const updatedBatch = await tx.batch.updateMany({
+            where: { id: giftDetail.batchId, lockedByCheckId: null },
+            data: { onHandQty: { increment: gift.quantity } },
+          });
+          if (updatedBatch.count === 1) {
+            const batch = await tx.batch.findUniqueOrThrow({ where: { id: giftDetail.batchId } });
+            await tx.stockMovement.create({
+              data: {
+                batchId: giftDetail.batchId,
+                referenceType: "RETURN_GIFT",
+                referenceId: BigInt(item.id),
+                quantityChange: gift.quantity,
+                balanceAfter: batch.onHandQty,
+                reason: `Nhận lại quà nguyên vẹn ${item.returnCode}`,
+                createdBy: processedBy,
+              },
+            });
+          }
+        } else {
+          giftDeduction = giftDeduction.plus(giftDetail.originalUnitPrice.mul(gift.quantity));
+        }
+      }
+      const refundAmount = money(
+        item.totalRefundAmount.minus(item.exchangeCreditAmount).minus(giftDeduction).greaterThan(0)
+          ? item.totalRefundAmount.minus(item.exchangeCreditAmount).minus(giftDeduction)
+          : 0,
+      );
       if (refundAmount.lessThanOrEqualTo(0)) {
         throw serviceError(409, "POS_RETURN_NO_REFUND_BALANCE", "Phiếu đổi trả không còn số dư cần hoàn tiền");
       }
@@ -718,6 +822,19 @@ export class ReturnService {
           status: "COMPLETED",
           refundMethod: input.refundMethod,
           pointsRevoked,
+          promotionReconciliation: {
+            ...((item.promotionReconciliation && typeof item.promotionReconciliation === "object"
+              ? item.promotionReconciliation
+              : {}) as Record<string, unknown>),
+            reclaimedGifts: returnedGifts.map((gift) => ({
+              sku: gift.sku,
+              quantity: gift.quantity,
+              condition: gift.condition,
+              restocked: gift.condition === "INTACT",
+            })),
+            giftDeductionAmount: giftDeduction.toNumber(),
+            finalRefundAmount: refundAmount.toNumber(),
+          } as never,
           inventoryRestockedAt: item.inventoryRestockedAt ?? new Date(),
           ...(item.customerSpendReversedAt
             ? {}
@@ -916,8 +1033,9 @@ export class ReturnService {
       include: {
         customer: { include: { tier: true } },
         policy: { include: { rules: true } },
+        orderPromotion: true,
         orderDetails: {
-          include: { batch: true },
+          include: { batch: true, product: true },
         },
       },
     });
@@ -926,6 +1044,111 @@ export class ReturnService {
       throw serviceError(422, "POS_RETURN_POLICY_VIOLATED", "Vi phạm chính sách đổi trả");
     }
     return order;
+  }
+
+  private async reconcilePromotionReturn(
+    db: DbClient,
+    order: LoadedReturnOrder,
+    items: Array<{ orderDetailId: number; quantity: number; itemCondition: "INTACT" | "DAMAGED_OR_OPENED" }>,
+    returnedGifts: Array<{ sku: string; quantity: number; condition: "INTACT" | "DAMAGED" | "NOT_RETURNED" }> = [],
+  ) {
+    const totalOriginalQuantity = order.orderDetails
+      .filter((detail) => !detail.isGift)
+      .reduce((sum, detail) => sum + detail.quantity, 0);
+    const claimed = await this.claimedQuantities(
+      db,
+      order.orderDetails.map((detail) => detail.id),
+    );
+    const returningNow = new Map(items.map((item) => [String(item.orderDetailId), item.quantity]));
+    const retainedBySku = new Map<string, { sku: string; quantity: number; sourceLocation: "DISPLAY" | "WAREHOUSE" }>();
+    let claimedQuantityNow = 0;
+    for (const detail of order.orderDetails) {
+      if (detail.isGift) continue;
+      const id = detail.id.toString();
+      const alreadyClaimed = claimed.get(id) ?? 0;
+      const nowReturning = returningNow.get(id) ?? 0;
+      claimedQuantityNow += alreadyClaimed + nowReturning;
+      const retainedQty = Math.max(0, detail.quantity - alreadyClaimed - nowReturning);
+      if (retainedQty <= 0) continue;
+      const sku = detail.product.sku;
+      const existing = retainedBySku.get(sku);
+      if (existing) existing.quantity += retainedQty;
+      else retainedBySku.set(sku, {
+        sku,
+        quantity: retainedQty,
+        sourceLocation: detail.sourceLocation === "WAREHOUSE" ? "WAREHOUSE" : "DISPLAY",
+      });
+    }
+
+    const originalPaidAmount = money(
+      order.amountReceived?.greaterThan(0)
+        ? order.amountReceived
+        : order.totalAmount.minus(order.exchangeCreditAmount),
+    );
+    let retainedItemsPayable = money(0);
+    let voucherRestored = false;
+
+    if (retainedBySku.size === 0) {
+      retainedItemsPayable = money(0);
+    } else {
+      const snapshot = order.promotionSnapshot as
+        | { voucher?: { code?: string | null } }
+        | null;
+      let voucherCode = snapshot?.voucher?.code ?? order.orderPromotion?.voucherCode ?? null;
+      try {
+        const retainedCalculation = await this.orderService.calculateCart(db, {
+          customerCode: order.customer?.customerCode ?? null,
+          voucherCode,
+          pointsUsed: order.pointsUsed,
+          items: [...retainedBySku.values()],
+        });
+        retainedItemsPayable = retainedCalculation.totals.totalAmount;
+      } catch (error) {
+        const errorCode = (error as { errorCode?: string }).errorCode;
+        if (["PROM_MIN_ORDER_NOT_MET", "PROM_VOUCHER_INVALID", "PROM_VOUCHER_INACTIVE", "PROM_VOUCHER_EXPIRED"].includes(errorCode ?? "")) {
+          voucherRestored = true;
+          voucherCode = null;
+          const retainedCalculation = await this.orderService.calculateCart(db, {
+            customerCode: order.customer?.customerCode ?? null,
+            voucherCode: null,
+            pointsUsed: order.pointsUsed,
+            items: [...retainedBySku.values()],
+          });
+          retainedItemsPayable = retainedCalculation.totals.totalAmount;
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    if (retainedBySku.size === 0) voucherRestored = true;
+
+    let giftDeduction = money(0);
+    const reclaimedGifts: Array<{ sku: string; quantity: number; condition: string; restocked: boolean }> = [];
+    for (const gift of returnedGifts) {
+      const product = await db.product.findUnique({
+        where: { sku: gift.sku },
+        select: { retailPrice: true },
+      });
+      if (gift.condition === "INTACT") {
+        reclaimedGifts.push({ sku: gift.sku, quantity: gift.quantity, condition: gift.condition, restocked: false });
+        continue;
+      }
+      if (product) giftDeduction = giftDeduction.plus(product.retailPrice.mul(gift.quantity));
+      reclaimedGifts.push({ sku: gift.sku, quantity: gift.quantity, condition: gift.condition, restocked: false });
+    }
+
+    let finalRefundAmount = money(originalPaidAmount.minus(retainedItemsPayable).minus(giftDeduction));
+    if (finalRefundAmount.lessThan(0)) finalRefundAmount = money(0);
+
+    return {
+      originalPaidAmount: originalPaidAmount.toNumber(),
+      retainedItemsPayable: retainedItemsPayable.toNumber(),
+      voucherRestored,
+      reclaimedGifts,
+      giftDeductionAmount: giftDeduction.toNumber(),
+      finalRefundAmount: finalRefundAmount.toNumber(),
+    };
   }
 
   private async validateReturnItems(

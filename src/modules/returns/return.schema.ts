@@ -10,11 +10,18 @@ const returnItemSchema = z.object({
   itemCondition: z.enum(["INTACT", "DAMAGED_OR_OPENED"]),
 });
 
+const returnedGiftSchema = z.object({
+  sku: z.string().trim().min(1).max(50),
+  quantity: z.number().int().positive().max(2147483647),
+  condition: z.enum(["INTACT", "DAMAGED", "NOT_RETURNED"]),
+});
+
 export const createReturnSchema = z.object({
   originalOrderCode: orderCode,
   shiftId: z.number().int().positive(),
   returnReason: z.enum(["DEFECTIVE_PRODUCT", "SKIN_ALLERGY", "CHANGE_OF_MIND"]),
   items: z.array(returnItemSchema).min(1).max(100),
+  returnedGifts: z.array(returnedGiftSchema).max(100).optional().default([]),
 });
 
 export const createExchangeSchema = z.object({
@@ -27,6 +34,7 @@ export const createExchangeSchema = z.object({
     sku: z.string().trim().min(1).max(50),
     quantity: z.number().int().positive().max(2147483647),
   })).min(1).max(100),
+  returnedGifts: z.array(returnedGiftSchema).max(100).optional().default([]),
 });
 
 export const returnCodeParamSchema = z.object({ returnCode });
