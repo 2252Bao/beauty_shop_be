@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const createCustomerSchema = z.object({
+const customerFields = z.object({
   fullName: z.string().min(1, "Họ và tên là bắt buộc"),
   phoneNumber: z.string().regex(/^[0-9]{10,11}$/, "Số điện thoại không hợp lệ (10-11 số)").optional(),
   phone: z.string().regex(/^[0-9]{10,11}$/, "Số điện thoại không hợp lệ (10-11 số)").optional(),
@@ -9,13 +9,15 @@ export const createCustomerSchema = z.object({
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional().nullable(),
   address: z.string().trim().max(255).optional().nullable(),
   skinType: z.string().trim().max(50).optional().nullable(),
-}).superRefine((data, ctx) => {
+});
+
+export const createCustomerSchema = customerFields.superRefine((data, ctx) => {
   if (!data.phoneNumber && !data.phone) {
     ctx.addIssue({ code: "custom", message: "Số điện thoại là bắt buộc", path: ["phoneNumber"] });
   }
 });
 
-export const updateCustomerSchema = createCustomerSchema.partial().refine(
+export const updateCustomerSchema = customerFields.partial().refine(
   (data) => Object.keys(data).length > 0,
   { message: "Cần ít nhất một trường để cập nhật" },
 );
