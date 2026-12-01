@@ -1,0 +1,3 @@
+ALTER TABLE "RETURN_ORDERS"
+ADD COLUMN IF NOT EXISTS "returned_gifts" JSONB,
+ADD COLUMN IF NOT EXISTS "promotion_reconciliation" JSONB;
