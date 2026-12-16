@@ -28,6 +28,12 @@ Nạp dữ liệu, chọn **một** trong hai cách:
   npx prisma db push          # máy bị Smart App Control chặn Prisma thì dùng: npm run db:apply-sql
   npm run db:seed             # seed lại từ đầu: npm run db:seed -- --reset
   ```
+- **Nâng cấp DB đang có dữ liệu** (dựng trước 16/12/2026, hoặc vừa nạp `backup/beauty_shop_db_backup.sql`): sao lưu rồi chạy một lần
+  ```sh
+  docker exec -i beauty-shop-pg psql -U postgres -d beauty_shop_dev -v ON_ERROR_STOP=1 < prisma/migrations/20261216_db_proposal/migration.sql
+  ```
+  Tệp này thêm lịch/phạm vi kiểm kê, khóa kệ, làm tròn tiền mặt, quyền điều chuyển; đổi loại da sang mảng; bỏ bảng `DISPLAY_STOCK`.
+  Lô chưa có tồn kho (`warehouse_quantity = 0`) được coi là nằm hết trong kho. Lỗi ở đâu thì không đổi gì (một transaction).
 
 Chạy: `npm run dev` → http://localhost:3000 (kiểm tra `GET /api/health`).
 

@@ -67,14 +67,15 @@ export const productInclude = {
   category: true,
   brand: true,
   images: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }] },
-  batches: { select: { onHandQty: true } },
+  batches: { select: { onHandQty: true, warehouseQuantity: true } },
 } satisfies Prisma.ProductInclude;
 export type ProductRow = Prisma.ProductGetPayload<{ include: typeof productInclude }>;
 
-const encodeSkin = (v: string | string[] | undefined) => (v === undefined ? undefined : Array.isArray(v) ? v.join(",") : v);
-const decodeSkin = (v: string | null) => {
-  if (!v) return "ALL_SKIN_TYPES";
-  const parts = v.split(",").filter(Boolean);
+// Cột skin_type là mảng; API vẫn trả như cũ: 1 loại → chuỗi, nhiều loại → mảng, rỗng → "ALL_SKIN_TYPES".
+const encodeSkin = (v: string | string[] | undefined) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]);
+const decodeSkin = (v: string[]) => {
+  const parts = v.filter(Boolean);
+  if (parts.length === 0) return "ALL_SKIN_TYPES";
   return parts.length > 1 ? parts : parts[0];
 };
 
@@ -92,6 +93,9 @@ export function expiryFieldsOf(p: {
 /** `ProductItem` của FE. */
 export function toProductItem(p: ProductRow) {
   const images = p.images.map((img) => ({ imageId: img.id, url: img.url }));
+  // Tồn kệ = tổng tồn - tồn kho (giống mock FE `withNames`); tính tại chỗ, chưa dùng hàm chung của stock-lib.
+  const currentStock = p.batches.reduce((s, b) => s + b.onHandQty, 0);
+  const warehouseQuantity = p.batches.reduce((s, b) => s + b.warehouseQuantity, 0);
   return {
     id: p.id,
     sku: p.sku,
@@ -107,7 +111,9 @@ export function toProductItem(p: ProductRow) {
     retailPrice: num(p.retailPrice),
     taxRate: num(p.taxRate),
     minStockAlert: p.minStockAlert,
-    currentStock: p.batches.reduce((s, b) => s + b.onHandQty, 0),
+    currentStock,
+    warehouseQuantity,
+    displayQuantity: currentStock - warehouseQuantity,
     barcode: p.barcode ?? undefined,
     shelfLifeMonths: p.shelfLifeMonths,
     shelfLifeValue: p.shelfLifeValue,
@@ -213,7 +219,7 @@ const productRoutes: Route[] = [
           brandId: brand.id,
           unit: input.unit,
           volume: input.volume || null,
-          skinType: encodeSkin(input.skinType) ?? "ALL_SKIN_TYPES",
+          skinType: encodeSkin(input.skinType) ?? ["ALL_SKIN_TYPES"],
           retailPrice: input.retailPrice,
           taxRate: input.taxRate,
           minStockAlert: input.minStockAlert ?? 5,
@@ -287,8 +293,9 @@ const productRoutes: Route[] = [
     path: "/products/:sku/deactivate",
     permission: "PRODUCT_MANAGE",
     handler: async ({ params, body, permissions, user, now }) => {
-      if (!user.roles.some((role) => role === "ADMIN" || role === "STORE_MANAGER")) {
-        throw new HttpError(403, "AUTH_FORBIDDEN", "Chỉ Admin hoặc Quản lý được ngừng kinh doanh sản phẩm");
+      // Như mock FE mới: chỉ người có quyền duyệt xuất hủy (Quản lý, Chủ cửa hàng) được ngừng kinh doanh.
+      if (!hasPermission(permissions, "STOCK_DISPOSAL_APPROVE")) {
+        throw new HttpError(403, "AUTH_FORBIDDEN", "Nhân viên kho không có quyền xuất hủy & ngừng kinh doanh sản phẩm");
       }
       const target = await findProduct(params.sku);
       const currentStock = target.batches.reduce((s, b) => s + b.onHandQty, 0);
@@ -296,13 +303,8 @@ const productRoutes: Route[] = [
         const rawDisposal = body && typeof body === "object" && "disposal" in body ? (body as { disposal?: unknown }).disposal : undefined;
         if (!rawDisposal) throw new HttpError(409, "PROD_HAS_STOCK", "Sản phẩm còn tồn kho, không thể ngừng kinh doanh");
         const disposalInput = parseBody(destroyForDeactivateSchema, rawDisposal);
-        const canApprove = hasPermission(permissions, "STOCK_DISPOSAL_APPROVE");
-        const canCreate = hasPermission(permissions, "STOCK_DISPOSAL_CREATE");
-        if (!canApprove && !canCreate) {
-          throw new HttpError(403, "AUTH_FORBIDDEN", "Bạn không có quyền lập hoặc duyệt phiếu xuất hủy để xử lý tồn kho");
-        }
         const result = await disposeProductStockForDeactivate({
-          productId: target.id, reasonCode: disposalInput.reasonCode, reason: disposalInput.reason, canApprove, user, now,
+          productId: target.id, reasonCode: disposalInput.reasonCode, reason: disposalInput.reason, canApprove: true, user, now,
         });
         const after = await prisma.product.findUniqueOrThrow({ where: { id: target.id } });
         const message = result.disposalStatus === "APPROVED"
@@ -318,7 +320,10 @@ const productRoutes: Route[] = [
     method: "PATCH",
     path: "/products/:sku/restore",
     permission: "PRODUCT_MANAGE",
-    handler: async ({ params }) => {
+    handler: async ({ params, permissions }) => {
+      if (!hasPermission(permissions, "STOCK_DISPOSAL_APPROVE")) {
+        throw new HttpError(403, "AUTH_FORBIDDEN", "Nhân viên kho không có quyền khôi phục trạng thái kinh doanh sản phẩm");
+      }
       const target = await findProduct(params.sku);
       await prisma.product.update({ where: { id: target.id }, data: { status: "ACTIVE" } });
       return ok({ sku: target.sku, status: "ACTIVE" }, "Khôi phục sản phẩm thành công");

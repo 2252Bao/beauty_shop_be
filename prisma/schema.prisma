@@ -188,14 +188,17 @@ model Product {
   brandId            Int       @map("brand_id")
   unit               String    @default("Chai") @db.VarChar(20)
   volume             String?   @db.VarChar(30)
-  skinType           String?   @map("skin_type") @db.VarChar(50)
+  /// Nhiều loại da, ví dụ ["DRY", "SENSITIVE"]; mảng rỗng = chưa khai báo
+  skinType           String[]  @default([]) @map("skin_type") @db.VarChar(30)
   retailPrice        Decimal   @map("retail_price") @db.Decimal(12, 2)
   taxRate            Decimal   @default(0.10) @map("tax_rate") @db.Decimal(4, 2)
   minStockAlert      Int       @default(5) @map("min_stock_alert")
   description        String?   @db.Text
   imageUrl           String?   @map("image_url") @db.VarChar(255)
   packagingDetail    String?   @map("packaging_detail") @db.VarChar(255)
+  /// Giữ tạm cho dữ liệu/kiểu nhập cũ; dữ liệu mới dùng shelfLifeValue + shelfLifeUnit
   shelfLifeMonths    Int?      @map("shelf_life_months")
+  /// Giữ tạm cho kiểu nhập cũ; dữ liệu mới dùng expiryWarningValue + expiryWarningUnit
   expiryWarningDays  Int?      @map("expiry_warning_days")
   shelfLifeValue     Int?      @map("shelf_life_value")
   shelfLifeUnit      String?   @map("shelf_life_unit") @db.VarChar(10)
@@ -206,8 +209,8 @@ model Product {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime? @updatedAt @map("updated_at")
 
-  category              Category               @relation(fields: [categoryId], references: [id])
-  brand                 Brand                  @relation(fields: [brandId], references: [id])
+  category              Category                     @relation(fields: [categoryId], references: [id])
+  brand                 Brand                        @relation(fields: [brandId], references: [id])
   batches               Batch[]
   purchaseOrderDetails  PurchaseOrderDetail[]
   orderDetails          OrderDetail[]
@@ -215,6 +218,8 @@ model Product {
   transferNoteItems     TransferNoteItem[]
   inventoryCheckDetails InventoryCheckDetail[]
   images                ProductImage[]
+  inventoryCheckScopes  InventoryCheckScope[]
+  discontinueDisposals  DisposalDiscontinueProduct[]
 
   @@map("PRODUCTS")
 }
@@ -244,20 +249,28 @@ model IdempotencyKey {
 }
 
 model Batch {
-  id                Int       @id @default(autoincrement()) @map("batch_id")
-  productId         Int       @map("product_id")
-  lotCode           String    @map("lot_code") @db.VarChar(50)
-  mfgDate           DateTime? @map("mfg_date") @db.Date
-  expDate           DateTime  @map("exp_date") @db.Date
-  costPrice         Decimal   @map("cost_price") @db.Decimal(12, 2)
-  onHandQty         Int       @default(0) @map("on_hand_qty")
-  warehouseQuantity Int       @default(0) @map("warehouse_quantity")
-  blockedQty        Int       @default(0) @map("blocked_qty")
-  lockedByCheckId   Int?      @map("locked_by_check_id")
-  createdAt         DateTime  @default(now()) @map("created_at")
+  id                     Int       @id @default(autoincrement()) @map("batch_id")
+  productId              Int       @map("product_id")
+  lotCode                String    @map("lot_code") @db.VarChar(50)
+  mfgDate                DateTime? @map("mfg_date") @db.Date
+  expDate                DateTime  @map("exp_date") @db.Date
+  costPrice              Decimal   @map("cost_price") @db.Decimal(12, 2)
+  /// Tổng tồn của lô (kho + kệ)
+  onHandQty              Int       @default(0) @map("on_hand_qty")
+  /// Tồn trong kho. Tồn kệ = onHandQty - warehouseQuantity (không lưu riêng)
+  warehouseQuantity      Int       @default(0) @map("warehouse_quantity")
+  blockedQty             Int       @default(0) @map("blocked_qty")
+  /// Phiếu kiểm kho đang khóa phần tồn TRONG KHO của lô
+  lockedByCheckId        Int?      @map("locked_by_check_id")
+  /// Phiếu kiểm kệ đang khóa phần tồn TRÊN KỆ của lô
+  displayLockedByCheckId Int?      @map("display_locked_by_check_id")
+  createdAt              DateTime  @default(now()) @map("created_at")
 
-  product              Product                @relation(fields: [productId], references: [id])
-  lockedByCheck        InventoryCheck?        @relation("LockedBatches", fields: [lockedByCheckId], references: [id])
+  product              Product                     @relation(fields: [productId], references: [id])
+  lockedByCheck        InventoryCheck?             @relation("LockedBatches", fields: [lockedByCheckId], references: [id])
+  displayLockedByCheck InventoryCheck?             @relation("DisplayLockedBatches", fields: [displayLockedByCheckId], references: [id])
+  checkScopes          InventoryCheckScope[]
+  verifiedLots         InventoryCheckVerifiedLot[]
   stockMovements       StockMovement[]
   checkDetails         InventoryCheckDetail[]
   disposalDetails      DisposalDetail[]
@@ -265,22 +278,10 @@ model Batch {
   orderDetails         OrderDetail[]
   returnOrderDetails   ReturnOrderDetail[]
   transferNoteItems    TransferNoteItem[]
-  displayStock         DisplayStock?
 
   @@unique([productId, lotCode])
   @@index([productId, expDate])
   @@map("BATCHES")
-}
-
-model DisplayStock {
-  id        Int      @id @default(autoincrement())
-  batchId   Int      @unique @map("batch_id")
-  quantity  Int      @default(0)
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  batch Batch @relation(fields: [batchId], references: [id])
-
-  @@map("DISPLAY_STOCK")
 }
 
 model StockMovement {
@@ -318,11 +319,17 @@ model TransferNote {
 }
 
 model TransferNoteItem {
-  id             Int @id @default(autoincrement()) @map("transfer_note_item_id")
-  transferNoteId Int @map("transfer_note_id")
-  productId      Int @map("product_id")
-  batchId        Int @map("batch_id")
-  quantity       Int
+  id              Int  @id @default(autoincrement()) @map("transfer_note_item_id")
+  transferNoteId  Int  @map("transfer_note_id")
+  productId       Int  @map("product_id")
+  batchId         Int  @map("batch_id")
+  quantity        Int
+  /// Tồn kho/kệ của lô ngay trước và sau khi điều chuyển (không suy ra được từ thẻ kho vì tổng tồn không đổi).
+  /// NULL chỉ có ở phiếu tạo trước khi thêm cột.
+  warehouseBefore Int? @map("warehouse_before")
+  warehouseAfter  Int? @map("warehouse_after")
+  displayBefore   Int? @map("display_before")
+  displayAfter    Int? @map("display_after")
 
   transferNote TransferNote @relation(fields: [transferNoteId], references: [id], onDelete: Cascade)
   product      Product      @relation(fields: [productId], references: [id])
@@ -332,28 +339,62 @@ model TransferNoteItem {
   @@map("TRANSFER_NOTE_ITEMS")
 }
 
+/// Chứa cả LỊCH kiểm kê (recordType = SCHEDULE) và PHIẾU kiểm kê (recordType = CHECK) trong cùng một dãy id,
+/// vì FE dùng chung id: phiếu trỏ về lịch qua scheduleId. Một lịch có thể có nhiều phiếu (phiếu cũ bị hủy).
 model InventoryCheck {
   id           Int       @id @default(autoincrement()) @map("check_id")
   checkCode    String    @unique @map("check_code") @db.VarChar(50)
+  /// SCHEDULE | CHECK
+  recordType   String    @default("CHECK") @map("record_type") @db.VarChar(10)
+  /// Lịch sinh ra phiếu này; NULL với lịch và với phiếu cũ tạo trước khi có lịch
+  scheduleId   Int?      @map("schedule_id")
+  /// WAREHOUSE | DISPLAY
   checkType    String    @default("WAREHOUSE") @map("check_type") @db.VarChar(20)
   scopeNote    String?   @map("scope_note") @db.VarChar(255)
   scheduledAt  DateTime? @map("scheduled_at")
   assignedToId Int?      @map("assigned_to_id")
+  /// SCHEDULED | IN_PROGRESS | WAITING_APPROVAL | COMPLETED | NO_DIFFERENCE | APPROVED | REJECTED | CANCELLED
   status       String    @default("IN_PROGRESS") @db.VarChar(30)
-  snapshotAt   DateTime  @map("snapshot_at")
+  /// Thời điểm chụp tồn; lịch chưa bắt đầu thì NULL
+  snapshotAt   DateTime? @map("snapshot_at")
   createdBy    Int       @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
   submittedAt  DateTime? @map("submitted_at")
   approvedBy   Int?      @map("approved_by")
   approvedAt   DateTime? @map("approved_at")
   rejectReason String?   @map("reject_reason") @db.Text
+  cancelReason String?   @map("cancel_reason") @db.Text
 
-  creator       User                   @relation("CheckCreatedBy", fields: [createdBy], references: [id])
-  approver      User?                  @relation("CheckApprovedBy", fields: [approvedBy], references: [id])
-  assignee      User?                  @relation("CheckAssignedTo", fields: [assignedToId], references: [id])
-  details       InventoryCheckDetail[]
-  lockedBatches Batch[]                @relation("LockedBatches")
+  creator              User                   @relation("CheckCreatedBy", fields: [createdBy], references: [id])
+  approver             User?                  @relation("CheckApprovedBy", fields: [approvedBy], references: [id])
+  assignee             User?                  @relation("CheckAssignedTo", fields: [assignedToId], references: [id])
+  schedule             InventoryCheck?        @relation("ScheduleChecks", fields: [scheduleId], references: [id])
+  checks               InventoryCheck[]       @relation("ScheduleChecks")
+  details              InventoryCheckDetail[]
+  scopes               InventoryCheckScope[]
+  lockedBatches        Batch[]                @relation("LockedBatches")
+  displayLockedBatches Batch[]                @relation("DisplayLockedBatches")
 
+  @@index([scheduleId])
+  @@index([recordType, status])
   @@map("INVENTORY_CHECKS")
+}
+
+/// Phạm vi đã chọn khi lên lịch, lưu đến lúc bắt đầu kiểm mới chụp tồn.
+/// Kiểm kho chọn theo lô (batchId), kiểm kệ chọn theo sản phẩm (productId): mỗi dòng đúng một trong hai.
+model InventoryCheckScope {
+  id        Int  @id @default(autoincrement()) @map("scope_id")
+  checkId   Int  @map("check_id")
+  batchId   Int? @map("batch_id")
+  productId Int? @map("product_id")
+
+  check   InventoryCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+  batch   Batch?         @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  product Product?       @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([checkId, batchId])
+  @@unique([checkId, productId])
+  @@map("INVENTORY_CHECK_SCOPES")
 }
 
 model InventoryCheckDetail {
@@ -366,12 +407,29 @@ model InventoryCheckDetail {
   differenceQty Int?    @map("difference_qty")
   note          String? @db.VarChar(255)
 
-  check   InventoryCheck @relation(fields: [checkId], references: [id])
-  batch   Batch?         @relation(fields: [batchId], references: [id])
-  product Product?       @relation(fields: [productId], references: [id])
+  check        InventoryCheck              @relation(fields: [checkId], references: [id])
+  batch        Batch?                      @relation(fields: [batchId], references: [id])
+  product      Product?                    @relation(fields: [productId], references: [id])
+  verifiedLots InventoryCheckVerifiedLot[]
 
   @@unique([checkId, batchId])
   @@map("INVENTORY_CHECK_DETAILS")
+}
+
+/// Kiểm kệ đếm theo sản phẩm, nhưng tồn lưu theo lô: bảng này ghi phần chênh lệch của một dòng
+/// được chia vào lô nào. Ví dụ dòng lệch -3 → lô A -2, lô B -1.
+model InventoryCheckVerifiedLot {
+  id             Int @id @default(autoincrement()) @map("verified_lot_id")
+  checkDetailId  Int @map("check_detail_id")
+  batchId        Int @map("batch_id")
+  /// Khác 0; tổng các dòng = differenceQty của dòng kiểm
+  quantityChange Int @map("quantity_change")
+
+  checkDetail InventoryCheckDetail @relation(fields: [checkDetailId], references: [id], onDelete: Cascade)
+  batch       Batch                @relation(fields: [batchId], references: [id])
+
+  @@unique([checkDetailId, batchId])
+  @@map("INVENTORY_CHECK_VERIFIED_LOTS")
 }
 
 model DisposalRequest {
@@ -387,14 +445,25 @@ model DisposalRequest {
   approvedAt   DateTime? @map("approved_at")
   rejectReason String?   @map("reject_reason") @db.Text
 
-  /// Sản phẩm tự chuyển ngừng kinh doanh khi phiếu được duyệt (ngừng KD còn tồn), dạng "1,2"
-  discontinueProductIds String? @map("discontinue_product_ids") @db.VarChar(255)
-
-  requester User             @relation("DisposalRequestedBy", fields: [requestedBy], references: [id])
-  approver  User?            @relation("DisposalApprovedBy", fields: [approvedBy], references: [id])
-  details   DisposalDetail[]
+  requester           User                         @relation("DisposalRequestedBy", fields: [requestedBy], references: [id])
+  approver            User?                        @relation("DisposalApprovedBy", fields: [approvedBy], references: [id])
+  details             DisposalDetail[]
+  discontinueProducts DisposalDiscontinueProduct[]
 
   @@map("DISPOSAL_REQUESTS")
+}
+
+/// Sản phẩm sẽ tự chuyển DISCONTINUED khi phiếu xuất hủy này được duyệt (ngừng kinh doanh khi còn tồn).
+model DisposalDiscontinueProduct {
+  disposalId Int @map("disposal_id")
+  productId  Int @map("product_id")
+
+  disposal DisposalRequest @relation(fields: [disposalId], references: [id], onDelete: Cascade)
+  product  Product         @relation(fields: [productId], references: [id])
+
+  @@id([disposalId, productId])
+  @@index([productId])
+  @@map("DISPOSAL_DISCONTINUE_PRODUCTS")
 }
 
 model DisposalDetail {
@@ -704,7 +773,11 @@ model Order {
   pointsDiscountAmount Decimal   @default(0) @map("points_discount_amount") @db.Decimal(12, 2)
   discountAmount       Decimal   @default(0) @map("discount_amount") @db.Decimal(12, 2)
   taxAmount            Decimal   @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  /// Số khách thực trả (đã cộng roundingAdjustment)
   totalAmount          Decimal   @map("total_amount") @db.Decimal(12, 2)
+  /// Chênh lệch làm tròn tiền mặt đến 1.000đ (ví dụ -439); chuyển khoản/thẻ = 0.
+  /// Doanh thu và tích điểm tính theo totalAmount - roundingAdjustment (trước làm tròn).
+  roundingAdjustment   Decimal   @default(0) @map("rounding_adjustment") @db.Decimal(12, 2)
   exchangeReturnId     Int?      @map("exchange_return_id")
   exchangeCreditAmount Decimal   @default(0) @map("exchange_credit_amount") @db.Decimal(12, 2)
   tierReturnWindowDays Int?      @map("tier_return_window_days")
@@ -734,24 +807,30 @@ model Order {
 }
 
 model OrderDetail {
-  id              BigInt  @id @default(autoincrement()) @map("order_detail_id")
-  orderId         Int     @map("order_id")
-  productId       Int     @map("product_id")
-  batchId         Int     @map("batch_id")
-  quantity        Int
-  unitPrice       Decimal @map("unit_price") @db.Decimal(12, 2)
-  costPrice       Decimal @map("cost_price") @db.Decimal(12, 2)
-  taxRate         Decimal @map("tax_rate") @db.Decimal(4, 2)
-  taxAmount       Decimal @default(0) @map("tax_amount") @db.Decimal(12, 2)
-  lineType        String  @default("NORMAL") @map("line_type") @db.VarChar(10)
-  linePromotionId Int?    @map("line_promotion_id")
-  promoGroupNo    Int?    @map("promo_group_no")
-  lineDiscount    Decimal @default(0) @map("line_discount") @db.Decimal(12, 2)
-  tierDiscount    Decimal @default(0) @map("tier_discount") @db.Decimal(12, 2)
-  orderDiscount   Decimal @default(0) @map("order_discount") @db.Decimal(12, 2)
-  pointsDiscount  Decimal @default(0) @map("points_discount") @db.Decimal(12, 2)
-  lineTotal       Decimal @map("line_total") @db.Decimal(12, 2)
-  sourceLocation  String  @default("DISPLAY") @map("source_location") @db.VarChar(20)
+  id                BigInt  @id @default(autoincrement()) @map("order_detail_id")
+  orderId           Int     @map("order_id")
+  productId         Int     @map("product_id")
+  batchId           Int     @map("batch_id")
+  quantity          Int
+  unitPrice         Decimal @map("unit_price") @db.Decimal(12, 2)
+  costPrice         Decimal @map("cost_price") @db.Decimal(12, 2)
+  taxRate           Decimal @map("tax_rate") @db.Decimal(4, 2)
+  taxAmount         Decimal @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  lineType          String  @default("NORMAL") @map("line_type") @db.VarChar(10)
+  linePromotionId   Int?    @map("line_promotion_id")
+  promoGroupNo      Int?    @map("promo_group_no")
+  lineDiscount      Decimal @default(0) @map("line_discount") @db.Decimal(12, 2)
+  tierDiscount      Decimal @default(0) @map("tier_discount") @db.Decimal(12, 2)
+  orderDiscount     Decimal @default(0) @map("order_discount") @db.Decimal(12, 2)
+  pointsDiscount    Decimal @default(0) @map("points_discount") @db.Decimal(12, 2)
+  lineTotal         Decimal @map("line_total") @db.Decimal(12, 2)
+  /// Nơi lấy hàng: WAREHOUSE | DISPLAY | MIXED
+  sourceLocation    String  @default("DISPLAY") @map("source_location") @db.VarChar(20)
+  /// Tồn kho/kệ của lô ngay trước khi bán (NULL với đơn cũ)
+  warehouseBefore   Int?    @map("warehouse_before")
+  displayBefore     Int?    @map("display_before")
+  /// Số lượng của dòng lấy từ kho; phần còn lại (quantity - số này) lấy từ kệ. Cần cho dòng MIXED.
+  warehouseTakenQty Int?    @map("warehouse_taken_qty")
 
   order         Order               @relation(fields: [orderId], references: [id])
   product       Product             @relation(fields: [productId], references: [id])
@@ -772,7 +851,10 @@ model ReturnOrder {
   policyId                Int?      @map("policy_id")
   returnReason            String    @map("return_reason") @db.VarChar(30)
   returnNote              String?   @map("return_note") @db.Text
+  /// Số thực hoàn (đã cộng roundingAdjustment)
   totalRefundAmount       Decimal   @map("total_refund_amount") @db.Decimal(12, 2)
+  /// Chênh lệch làm tròn khi hoàn tiền mặt; hoàn chuyển khoản/đổi hàng = 0
+  roundingAdjustment      Decimal   @default(0) @map("rounding_adjustment") @db.Decimal(12, 2)
   refundMethod            String?   @map("refund_method") @db.VarChar(20)
   pointsRevoked           Int       @default(0) @map("points_revoked")
   status                  String    @default("COMPLETED") @db.VarChar(30)

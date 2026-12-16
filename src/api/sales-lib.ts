@@ -3,12 +3,12 @@ import prisma from "../config/prisma";
 import { HttpError, num, numOrNull } from "../core/http";
 import { compactDayVN, dateOnly, dayVN, isoVN } from "../core/time";
 import { calculateOrder, type PricedLine, type PricingResult, type Product as DomainProduct } from "../domain/pricing";
-import { compareFefo, expiryStatusForProduct, sellableQty } from "../domain/stock/batch";
+import { compareFefo, expiryStatusForProduct } from "../domain/stock/batch";
 import type { CartInput, LotAllocation, OrderQuote, QuoteLine } from "../types/pos";
 import { expiryFieldsOf } from "./catalog";
 import { loyaltySettings, tierRank, type LoyaltySettings } from "./loyalty-lib";
 import { buildUsageIndex, loadPromotions, toDomainPromotions } from "./promo-lib";
-import { nextDailyCode, toBatch } from "./stock-lib";
+import { activeCheckIds, locationSellableQty, nextDailyCode, toBatch } from "./stock-lib";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 export type SnapshotBatch = ReturnType<typeof toBatch>;
@@ -44,12 +44,50 @@ export async function loadProducts(db: Db, where: Prisma.ProductWhereInput = {})
 /** Sản phẩm được bán ở POS: đang kinh doanh và không phải tester hãng (luật 34). */
 export const isPosSellable = (p: SnapshotProduct) => p.status === "ACTIVE" && p.isSellable !== false;
 
-/** Các lô bán được theo FEFO (còn hạn, không khóa, onHand − blocked > 0; luật 24-26). */
-export function sellableBatches(batches: SnapshotBatch[], productId: number, today: string) {
-  return batches.filter((b) => b.productId === productId && sellableQty(b, today) > 0).sort(compareFefo);
+/** Làm tròn VND đến 1.000đ: phần dư ≥ 500đ làm tròn lên, < 500đ làm tròn xuống (giống `utils/format.ts` của FE). */
+export function roundVnd1000(amount: number): number {
+  const abs = Math.abs(amount);
+  const remainder = abs % 1000;
+  const base = Math.floor(abs / 1000) * 1000;
+  const rounded = remainder >= 500 ? base + 1000 : base;
+  return amount < 0 ? -rounded : rounded;
 }
-export const sellableTotal = (batches: SnapshotBatch[], productId: number, today: string) =>
-  sellableBatches(batches, productId, today).reduce((n, b) => n + sellableQty(b, today), 0);
+
+/** Số tiền thực thu/chi: chỉ tiền mặt mới làm tròn đến 1.000đ; chuyển khoản, thẻ, đổi hàng giữ nguyên. */
+export const settlementAmount = (amount: number, method: string | null | undefined): number =>
+  method === "CASH" ? roundVnd1000(amount) : amount;
+
+/**
+ * Đọc lô cho bán hàng/trả hàng. Khóa kiểm kê chỉ còn hiệu lực khi phiếu đang chạy (giống GET /stock/batches),
+ * nên khóa của phiếu đã xong/hủy được bỏ qua.
+ */
+export async function loadSaleBatches(db: Db, where: Prisma.BatchWhereInput = {}): Promise<SnapshotBatch[]> {
+  const [rows, active] = await Promise.all([db.batch.findMany({ where }), activeCheckIds(db)]);
+  return rows.map((row) => {
+    const b = toBatch(row);
+    return {
+      ...b,
+      lockedByCheckId: b.lockedByCheckId && active.has(b.lockedByCheckId) ? b.lockedByCheckId : null,
+      displayLockedByCheckId: b.displayLockedByCheckId && active.has(b.displayLockedByCheckId) ? b.displayLockedByCheckId : null,
+    };
+  });
+}
+
+/**
+ * Các lô bán được theo FEFO (còn hạn, vị trí không khóa, còn hàng khả dụng; luật 24-26).
+ * `takeFromDisplay`: undefined = cả kho và kệ, true = chỉ kệ, false = chỉ kho.
+ */
+export function sellableBatches(batches: SnapshotBatch[], productId: number, today: string, takeFromDisplay?: boolean) {
+  return batches.filter((b) => b.productId === productId && locationSellableQty(b, today, takeFromDisplay) > 0).sort(compareFefo);
+}
+export const sellableTotal = (batches: SnapshotBatch[], productId: number, today: string, takeFromDisplay?: boolean) =>
+  sellableBatches(batches, productId, today, takeFromDisplay).reduce((n, b) => n + locationSellableQty(b, today, takeFromDisplay), 0);
+
+/** Số bán được trong kho và trên kệ của một sản phẩm (hiện ở POS để thu ngân chọn nơi lấy hàng). */
+export const locationTotals = (batches: SnapshotBatch[], productId: number, today: string) => ({
+  warehouseQty: sellableTotal(batches, productId, today, false),
+  displayQty: sellableTotal(batches, productId, today, true),
+});
 
 export const nearExpiryOf = (expDate: string, today: string, p: SnapshotProduct) =>
   expiryStatusForProduct(expDate, today, p.expiry) === "NEAR_EXPIRY";
@@ -79,14 +117,13 @@ export interface SalesSnapshot {
 }
 
 export async function loadSnapshot(db: Db = prisma): Promise<SalesSnapshot> {
-  const [products, batchRows, promotions, usage, settings] = await Promise.all([
+  const [products, batches, promotions, usage, settings] = await Promise.all([
     loadProducts(db),
-    db.batch.findMany(),
+    loadSaleBatches(db),
     loadPromotions(db),
     buildUsageIndex(db),
     loyaltySettings(db),
   ]);
-  const batches = batchRows.map(toBatch);
   return { products, batches, promotions, usage, settings, domainProducts: domainProducts(products, batches) };
 }
 
@@ -131,7 +168,8 @@ export function priceCart(
   const productById = new Map(snap.products.map((p) => [p.id, p]));
   const today = dayVN(now);
 
-  const merged = new Map<number, { quantity: number; batchId: number | null }>();
+  // Gộp dòng trùng sản phẩm; dòng có đổi lô thủ công giữ lô đó; `takeFromDisplay` = nơi lấy hàng thu ngân chọn.
+  const merged = new Map<number, { quantity: number; batchId: number | null; takeFromDisplay?: boolean }>();
   for (const item of cart.items) {
     const product = productById.get(item.productId);
     if (!product) throw new HttpError(404, "POS_PRODUCT_NOT_FOUND", `Không tìm thấy sản phẩm #${item.productId}`);
@@ -140,7 +178,11 @@ export function priceCart(
       throw new HttpError(422, "POS_QUANTITY_INVALID", "Số lượng phải là số nguyên lớn hơn 0");
     }
     const prev = merged.get(item.productId);
-    merged.set(item.productId, { quantity: (prev?.quantity ?? 0) + item.quantity, batchId: item.batchId ?? prev?.batchId ?? null });
+    merged.set(item.productId, {
+      quantity: (prev?.quantity ?? 0) + item.quantity,
+      batchId: item.batchId ?? prev?.batchId ?? null,
+      takeFromDisplay: item.takeFromDisplay ?? prev?.takeFromDisplay,
+    });
   }
   if (customer && customer.status !== "ACTIVE") {
     throw new HttpError(422, "POS_CUSTOMER_INACTIVE", "Khách hàng đã bị khóa ưu đãi, không thể gắn vào đơn");
@@ -169,13 +211,14 @@ export function priceCart(
   const forProduct = (productId: number) => {
     const existing = orderOf.get(productId);
     if (existing) return existing;
-    const fefo = sellableBatches(snap.batches, productId, today);
+    const takeFromDisplay = merged.get(productId)?.takeFromDisplay;
+    const fefo = sellableBatches(snap.batches, productId, today, takeFromDisplay);
     const manualId = merged.get(productId)?.batchId ?? null;
     let ordered = fefo;
     if (manualId !== null) {
       const manual = snap.batches.find((b) => b.id === manualId && b.productId === productId);
       const name = productById.get(productId)?.productName ?? `#${productId}`;
-      if (!manual || manual.expDate < today || sellableQty(manual, today) <= 0) {
+      if (!manual || manual.expDate < today || locationSellableQty(manual, today, takeFromDisplay) <= 0) {
         messages.push(`${name}: ${manual ? `Lô ${manual.lotCode}` : "Lô đã chọn"} không còn bán được, hệ thống tự chọn lô theo FEFO`);
       } else {
         ordered = [manual, ...fefo.filter((b) => b.id !== manual.id)];
@@ -185,7 +228,7 @@ export function priceCart(
         }
       }
     }
-    for (const b of ordered) remaining.set(b.id, sellableQty(b, today));
+    for (const b of ordered) remaining.set(b.id, locationSellableQty(b, today, takeFromDisplay));
     orderOf.set(productId, ordered);
     return ordered;
   };
@@ -204,7 +247,10 @@ export function priceCart(
     }
     if (need > 0) {
       const name = productById.get(line.productId)?.productName ?? `#${line.productId}`;
-      const message = `${name}: không đủ tồn bán được (thiếu ${need})`;
+      const source = merged.get(line.productId)?.takeFromDisplay;
+      const message = source === undefined
+        ? `${name}: không đủ tồn bán được (thiếu ${need})`
+        : `${name}: không đủ hàng ${source ? "trên kệ" : "trong kho"} (thiếu ${need}). Hãy đổi vị trí lấy hàng.`;
       if (!issues.some((i) => i.productId === line.productId && i.message === message)) issues.push({ productId: line.productId, message });
     }
     return out;
@@ -215,6 +261,7 @@ export function priceCart(
     const product = productById.get(l.productId)!;
     return {
       key: `${l.productId}-${i}`, productId: l.productId, sku: product.sku, productName: product.productName, quantity: l.quantity,
+      ...locationTotals(snap.batches, l.productId, today),
       unitPrice: l.unitPrice, lineType: l.lineType, linePromotionId: l.linePromotionId, linePromotionName: promotionName(l.linePromotionId),
       promoGroupNo: l.promoGroupNo, lineDiscount: l.lineDiscount, tierDiscount: l.tierDiscount, orderDiscount: l.orderDiscount,
       pointsDiscount: l.pointsDiscount, lineTotal: l.lineTotal, taxAmount: l.taxAmount, allocations: allocations[i],
@@ -225,10 +272,8 @@ export function priceCart(
   const credit = options.exchangeCreditAmount ?? 0;
   const afterOrderLevel = pricing.totalAmount + pricing.pointsDiscountAmount;
   const maxByPercent = Math.floor(((afterOrderLevel * settings.maxRedeemPercent) / 100) / settings.redeemValue);
-  const rawDue = pricing.totalAmount - credit;
-  const amountDue = cart.voucherCode && pricing.orderDiscountAmount > 0
-    ? Math.max(0, rawDue % 1000 >= 500 ? Math.ceil(rawDue / 1000) * 1000 : Math.floor(rawDue / 1000) * 1000)
-    : rawDue;
+  // Số còn phải thu chưa làm tròn. Làm tròn tiền mặt chỉ áp lúc thanh toán (`settlementAmount`), không đổi giá trị hàng.
+  const amountDue = pricing.totalAmount - credit;
 
   const quote: OrderQuote = {
     lines,
@@ -355,6 +400,7 @@ export function toOrderRecord(o: OrderRow) {
     discountAmount: num(o.discountAmount),
     taxAmount: num(o.taxAmount),
     totalAmount: num(o.totalAmount),
+    roundingAdjustment: num(o.roundingAdjustment),
     exchangeReturnId: o.exchangeReturnId,
     exchangeCreditAmount: num(o.exchangeCreditAmount),
     paymentMethod: o.paymentMethod as "CASH" | "BANK_TRANSFER" | "CARD" | null,
@@ -373,6 +419,9 @@ export function toOrderRecord(o: OrderRow) {
       lotCode: l.batch.lotCode,
       expDate: dateOnly(l.batch.expDate),
       quantity: l.quantity,
+      stockLocation: l.sourceLocation as "WAREHOUSE" | "DISPLAY" | "MIXED",
+      ...(l.warehouseBefore !== null ? { warehouseBefore: l.warehouseBefore } : {}),
+      ...(l.displayBefore !== null ? { displayBefore: l.displayBefore } : {}),
       unitPrice: num(l.unitPrice),
       costPrice: num(l.costPrice),
       taxRate: num(l.taxRate),
@@ -421,6 +470,7 @@ export function toReturnRecord(r: ReturnRow) {
     returnReason: r.returnReason as "DEFECTIVE" | "CHANGE_OF_MIND",
     returnNote: r.returnNote,
     totalRefundAmount: num(r.totalRefundAmount),
+    roundingAdjustment: num(r.roundingAdjustment),
     refundMethod: (r.refundMethod ?? "CASH") as "CASH" | "BANK_TRANSFER" | "EXCHANGE",
     pointsRevoked: r.pointsRevoked,
     status: r.status as "COMPLETED" | "CANCELLED",

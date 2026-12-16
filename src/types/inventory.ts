@@ -90,6 +90,8 @@ export type DisposalReasonCode =
   | 'DAMAGED'
   | 'RECALL'
   | 'RETURN_DEFECT'
+  | 'RETURN_WRONG_PRODUCT'
+  | 'RETURN_RECALL'
   | 'TESTER_USE'
 
 export type DisposalStatus = 'WAITING_APPROVAL' | 'APPROVED' | 'REJECTED'

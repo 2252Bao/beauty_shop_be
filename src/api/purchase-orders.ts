@@ -186,7 +186,7 @@ async function confirm({ params, headers, now, user }: AuthCtx) {
       let batch = await tx.batch.findFirst({ where: { productId: line.productId, lotCode: { equals: line.lotCode, mode: "insensitive" } } });
       let costPrice: number | undefined;
       if (batch) {
-        assertBatchNotLocked(batch);
+        assertBatchNotLocked(batch, "WAREHOUSE"); // hàng nhập vào kho: chỉ khóa kho mới chặn
         if (dateOnly(batch.expDate) !== dateOnly(line.expDate)) {
           throw new HttpError(422, "STK_LOT_EXP_MISMATCH",
             `Lô ${line.lotCode} đã có trong kho với hạn dùng khác (${dateOnly(batch.expDate)}); cùng một lô phải cùng hạn dùng`);
@@ -201,7 +201,7 @@ async function confirm({ params, headers, now, user }: AuthCtx) {
         });
       }
       await applyStockChange(tx, {
-        batchId: batch.id, change: line.quantity, referenceType: "PURCHASE", referenceId: order.id,
+        batchId: batch.id, change: line.quantity, location: "WAREHOUSE", referenceType: "PURCHASE", referenceId: order.id,
         reason: `Nhập kho theo phiếu ${order.poCode}`, userId: user.id, costPrice, createdAt: now,
       });
       await tx.purchaseOrderDetail.update({ where: { id: line.id }, data: { batchId: batch.id } });
