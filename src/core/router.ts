@@ -88,20 +88,23 @@ function bearer(req: Request): string | null {
 /** Access token hợp lệ thì trả user (chưa bị khóa), không thì null. */
 async function userFromToken(token: string | null): Promise<CtxUser | null> {
   if (!token) return null;
+  let payload: JwtPayload;
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as JwtPayload;
-    if (typeof payload.userId !== "number") return null;
-    const user = await loadCtxUser(payload.userId);
-    if (!user || user.status !== "ACTIVE") return null;
-    // Token phát trước lần đổi mật khẩu/khóa gần nhất thì đã bị thu hồi (luật 52)
-    if (typeof payload.sid === "string") {
-      const session = await prisma.refreshToken.findFirst({ where: { sessionId: payload.sid, revokedAt: null } });
-      if (!session) return null;
-    }
-    return user;
+    const verified = jwt.verify(token, JWT_SECRET);
+    if (typeof verified === "string") return null;
+    payload = verified;
   } catch {
     return null;
   }
+  if (typeof payload.userId !== "number") return null;
+  const user = await loadCtxUser(payload.userId);
+  if (!user || user.status !== "ACTIVE") return null;
+  // Token phát trước lần đổi mật khẩu/khóa gần nhất thì đã bị thu hồi (luật 52)
+  if (typeof payload.sid === "string") {
+    const session = await prisma.refreshToken.findFirst({ where: { sessionId: payload.sid, revokedAt: null } });
+    if (!session) return null;
+  }
+  return user;
 }
 
 function send(res: Response, result: ApiResult) {

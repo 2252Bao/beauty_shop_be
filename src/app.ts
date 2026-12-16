@@ -27,7 +27,10 @@ app.get("/api/health", async (_req: Request, res: Response) => {
 // Ảnh sản phẩm đã tải lên
 app.use(UPLOAD_URL_PREFIX, express.static(UPLOAD_ROOT, { fallthrough: false }));
 
-app.use("/api/v1", apiRouter);
+app.use("/api/v1", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+}, apiRouter);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({ success: false, errorCode: "COMMON_NOT_FOUND", message: `Không có API ${req.method} ${req.path}` });

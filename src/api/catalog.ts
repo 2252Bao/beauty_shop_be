@@ -287,6 +287,9 @@ const productRoutes: Route[] = [
     path: "/products/:sku/deactivate",
     permission: "PRODUCT_MANAGE",
     handler: async ({ params, body, permissions, user, now }) => {
+      if (!user.roles.some((role) => role === "ADMIN" || role === "STORE_MANAGER")) {
+        throw new HttpError(403, "AUTH_FORBIDDEN", "Chỉ Admin hoặc Quản lý được ngừng kinh doanh sản phẩm");
+      }
       const target = await findProduct(params.sku);
       const currentStock = target.batches.reduce((s, b) => s + b.onHandQty, 0);
       if (currentStock > 0) {

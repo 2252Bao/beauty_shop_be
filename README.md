@@ -22,6 +22,15 @@ API làm đúng theo `SE100-FE/client/docs/API-CONTRACT.md` (102 endpoint). Thu�
 
 FE gọi BE thật: tạo `SE100-FE/client/.env.development.local` với `VITE_USE_MOCK=false` và `VITE_BACKEND_URL=http://localhost:3000`, rồi `npm run dev` ở FE.
 
+### Cập nhật dữ liệu
+
+FE lấy dữ liệu qua REST API; nhấn F5 để tải lại thay đổi từ máy khác.
+F5 không tự đồng bộ liên tục và có thể làm mất dữ liệu đang nhập chưa lưu, kể cả giỏ hàng chưa lưu nháp.
+Nếu không tải lại được quyền hoặc dữ liệu, cần kiểm tra kết nối và thử lại.
+
+Ngừng kinh doanh sản phẩm yêu cầu quyền `PRODUCT_MANAGE` và vai trò `ADMIN` hoặc `STORE_MANAGER`.
+Nhân viên kho vẫn có thể thêm, sửa sản phẩm theo quyền được cấp.
+
 ### Khi đổi schema hoặc seed của FE
 
 - Sau khi sửa `prisma/schema.prisma`: `npm run prisma:generate` và sinh lại `prisma/schema.sql` bằng `npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > prisma/schema.sql`.
