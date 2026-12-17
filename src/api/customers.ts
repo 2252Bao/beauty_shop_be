@@ -4,7 +4,7 @@ import prisma from "../config/prisma";
 import { writeAudit } from "../core/audit";
 import { HttpError, filterOf, keywordOf, notFound, num, ok, pageArgs, parseBody } from "../core/http";
 import type { Route } from "../core/router";
-import { dateOnly, isoVN, parseDateOnly } from "../core/time";
+import { addDaysStr, dateOnly, dayVN, endOfDayVN, isoVN, parseDateOnly, startOfDayVN } from "../core/time";
 import {
   TIER_ORDER, TIER_PERKS, loyaltySettings, tiersSorted, toTierInfo, type TierCode,
 } from "./loyalty-lib";
@@ -162,6 +162,67 @@ async function loyaltyConfig() {
   };
 }
 
+const VIP_TIERS = ["GOLD", "DIAMOND"];
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * Doanh thu thuần trong khoảng [from, to]: tiền hàng − giảm giá của đơn COMPLETED (theo completedAt)
+ * − tiền hoàn của phiếu trả COMPLETED (theo ngày trả), giống báo cáo doanh thu. Tiền hoàn trừ phần làm tròn,
+ * nên đây là số TRƯỚC làm tròn tiền mặt.
+ */
+async function netRevenueBetween(from: Date, to: Date, customerWhere?: Prisma.CustomerWhereInput): Promise<number> {
+  const [sales, refunds] = await Promise.all([
+    prisma.order.aggregate({
+      where: { status: "COMPLETED", completedAt: { gte: from, lte: to }, ...(customerWhere ? { customer: customerWhere } : {}) },
+      _sum: { subtotalAmount: true, discountAmount: true },
+    }),
+    prisma.returnOrder.aggregate({
+      where: { status: "COMPLETED", createdAt: { gte: from, lte: to }, ...(customerWhere ? { originalOrder: { customer: customerWhere } } : {}) },
+      _sum: { totalRefundAmount: true, roundingAdjustment: true },
+    }),
+  ]);
+  return num(sales._sum.subtotalAmount) - num(sales._sum.discountAmount)
+    - (num(refunds._sum.totalRefundAmount) - num(refunds._sum.roundingAdjustment));
+}
+
+/** GET /customers/summary. Tỷ lệ doanh thu VIP chỉ trả cho người có quyền REPORT_REVENUE. */
+async function customerSummary(now: Date, canSeeRevenue: boolean) {
+  const today = dayVN(now);
+  const monthStart = startOfDayVN(`${today.slice(0, 7)}-01`);
+  const vipWhere: Prisma.CustomerWhereInput = { tier: { tierCode: { in: VIP_TIERS } } };
+  const [totalCustomers, beforeThisMonth, vipCustomers, inactiveCustomers, points, settings] = await Promise.all([
+    prisma.customer.count(),
+    prisma.customer.count({ where: { createdAt: { lt: monthStart } } }),
+    prisma.customer.count({ where: vipWhere }),
+    prisma.customer.count({ where: { status: "INACTIVE" } }),
+    prisma.customer.aggregate({ where: { status: "ACTIVE" }, _sum: { rewardPoints: true } }),
+    loyaltySettings(),
+  ]);
+  const totalRewardPoints = points._sum.rewardPoints ?? 0;
+  const summary: Record<string, unknown> = {
+    totalCustomers,
+    newThisMonth: totalCustomers - beforeThisMonth,
+    // So với số khách cuối tháng trước; null khi tháng trước chưa có khách
+    growthPercent: beforeThisMonth > 0 ? round1(((totalCustomers - beforeThisMonth) / beforeThisMonth) * 100) : null,
+    vipCustomers,
+    totalRewardPoints,
+    rewardPointsValue: totalRewardPoints * settings.redeemValue,
+    inactiveCustomers,
+  };
+  if (canSeeRevenue) {
+    const from = startOfDayVN(addDaysStr(today, -29));
+    const to = endOfDayVN(today);
+    const [netRevenue30Days, vipNetRevenue30Days] = await Promise.all([
+      netRevenueBetween(from, to),
+      netRevenueBetween(from, to, vipWhere),
+    ]);
+    summary.netRevenue30Days = netRevenue30Days;
+    summary.vipNetRevenue30Days = vipNetRevenue30Days;
+    summary.vipRevenueSharePercent = netRevenue30Days > 0 ? round1((vipNetRevenue30Days / netRevenue30Days) * 100) : null;
+  }
+  return summary;
+}
+
 export const customerRoutes: Route[] = [
   {
     method: "GET",
@@ -232,6 +293,14 @@ export const customerRoutes: Route[] = [
       });
       return ok({ ...toCustomerBase(created), completedOrdersCount: 0, pointHistories: [], orderHistories: [] }, "Thêm khách hàng thành công", 201);
     },
+  },
+  {
+    // Thẻ thống kê trang khách hàng. Đặt trước `/customers/:code` để "summary" không bị hiểu là mã khách.
+    method: "GET",
+    path: "/customers/summary",
+    permission: "CUSTOMER_VIEW",
+    handler: async ({ permissions, now }) => ok(await customerSummary(now, permissions.includes("REPORT_REVENUE")),
+      "Lấy thống kê khách hàng thành công"),
   },
   {
     method: "GET",

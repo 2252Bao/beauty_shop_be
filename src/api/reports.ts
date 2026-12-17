@@ -39,8 +39,14 @@ function granularityFromQuery(query: URLSearchParams): ReportGranularity {
 }
 
 // Dữ liệu nguồn cho các hàm `domain/reports` (cùng hình dạng bản ghi FE).
-const loadOrders = async () => (await prisma.order.findMany({ where: { status: { not: "CANCELLED" } }, include: orderInclude })).map(toOrderRecord) as unknown as OrderRecord[];
-const loadReturns = async () => (await prisma.returnOrder.findMany({ include: returnInclude })).map(toReturnRecord) as unknown as ReturnOrderRecord[];
+// Doanh thu, chi tiêu khách và hiệu quả khuyến mãi tính TRƯỚC làm tròn tiền mặt: bỏ phần làm tròn khỏi số tiền đơn/phiếu trả
+// ngay khi nạp, để mọi báo cáo dùng chung một quy tắc (tiền mặt thực thu chỉ dùng ở chốt ca).
+const loadOrders = async () => (await prisma.order.findMany({ where: { status: { not: "CANCELLED" } }, include: orderInclude }))
+  .map(toOrderRecord)
+  .map((o) => ({ ...o, totalAmount: o.totalAmount - o.roundingAdjustment })) as unknown as OrderRecord[];
+const loadReturns = async () => (await prisma.returnOrder.findMany({ include: returnInclude }))
+  .map(toReturnRecord)
+  .map((r) => ({ ...r, totalRefundAmount: r.totalRefundAmount - r.roundingAdjustment })) as unknown as ReturnOrderRecord[];
 const loadShifts = async () => (await prisma.cashierShift.findMany({ include: shiftInclude })).map(toShift) as unknown as CashierShift[];
 const loadBatches = async () => (await prisma.batch.findMany()).map(toBatch) as unknown as Batch[];
 const loadProductItems = async () => (await prisma.product.findMany({ include: productInclude })).map(toProductItem) as unknown as ProductItem[];

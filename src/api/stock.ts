@@ -3,9 +3,9 @@ import { HttpError, keywordOf, filterOf, notFound, num, ok, paginate } from "../
 import type { Route } from "../core/router";
 import { dateOnly, dayVN, isoVN } from "../core/time";
 import { hasPermission } from "../domain/permissions";
-import { compareFefo, daysUntilExpiry, expiryStatusForProduct, sellableQty } from "../domain/stock/batch";
+import { compareFefo, daysUntilExpiry, expiryStatusForProduct } from "../domain/stock/batch";
 import { expiryFieldsOf } from "./catalog";
-import { findBatchById, referenceCodeOf, referenceCodes, toBatch } from "./stock-lib";
+import { activeCheckIds, findBatchById, locationSellableQty, referenceCodeOf, referenceCodes, toBatch } from "./stock-lib";
 
 /** Có STOCK_VIEW hoặc STOCK_EXPIRY_VIEW thì thấy đủ tồn, cách ly, giá vốn; chỉ có STOCK_VIEW_AVAILABLE thì chỉ thấy tồn khả dụng. */
 const FULL_VIEW = ["STOCK_VIEW", "STOCK_EXPIRY_VIEW"] as const;
@@ -15,15 +15,18 @@ export type StockBatchItem = Awaited<ReturnType<typeof buildItems>>[number];
 /** `StockBatchItem[]` cho mọi lô (hoặc các lô của `productIds`). */
 export async function buildItems(now: Date, full: boolean, productIds?: number[]) {
   const today = dayVN(now);
-  const rows = await prisma.batch.findMany({
-    where: productIds ? { productId: { in: productIds } } : {},
-    include: { product: { include: { brand: true, category: true } } },
-  });
+  const [rows, active] = await Promise.all([
+    prisma.batch.findMany({
+      where: productIds ? { productId: { in: productIds } } : {},
+      include: { product: { include: { brand: true, category: true } } },
+    }),
+    activeCheckIds(),
+  ]);
   const batches = rows.map((r) => ({ ...toBatch(r), product: r.product }));
   const rank = new Map<number, number>();
   const counter = new Map<number, number>();
   batches
-    .filter((b) => sellableQty(b, today) > 0 && b.product.isSellable !== false)
+    .filter((b) => locationSellableQty(b, today) > 0 && b.product.isSellable !== false)
     .sort(compareFefo)
     .forEach((b) => {
       const n = (counter.get(b.productId) ?? 0) + 1;
@@ -48,7 +51,9 @@ export async function buildItems(now: Date, full: boolean, productIds?: number[]
       expDate: b.expDate,
       daysToExpiry: daysUntilExpiry(b.expDate, today),
       expiryStatus: expiryStatusForProduct(b.expDate, today, expiryFieldsOf(p)),
-      availableQty: p.isSellable ? sellableQty(b, today) : 0,
+      availableQty: p.isSellable ? locationSellableQty(b, today) : 0,
+      warehouseQty: b.warehouseQty,
+      displayQty: b.onHandQty - b.warehouseQty,
       fefoRank: rank.get(b.id) ?? null,
       retailPrice: num(p.retailPrice),
     } as Record<string, unknown> & {
@@ -59,7 +64,9 @@ export async function buildItems(now: Date, full: boolean, productIds?: number[]
       item.onHandQty = b.onHandQty;
       item.blockedQty = b.blockedQty;
       item.costPrice = b.costPrice;
-      item.lockedByCheckId = b.lockedByCheckId ?? null;
+      // Chỉ báo khóa khi phiếu kiểm kê còn đang chạy (khớp mock FE).
+      item.lockedByCheckId = b.lockedByCheckId && active.has(b.lockedByCheckId) ? b.lockedByCheckId : null;
+      item.displayLockedByCheckId = b.displayLockedByCheckId && active.has(b.displayLockedByCheckId) ? b.displayLockedByCheckId : null;
       item.createdAt = b.createdAt;
     }
     return item;

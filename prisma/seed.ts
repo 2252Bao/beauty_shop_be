@@ -65,8 +65,8 @@ function joinedDate(s: string | undefined): Date | undefined {
 const APP_TABLES = [
   "AUDIT_LOGS", "POINT_HISTORIES", "CASH_MOVEMENTS", "RETURN_ORDER_DETAILS", "RETURN_ORDERS", "ORDER_DETAILS", "ORDERS",
   "CASHIER_SHIFTS", "PROMOTION_STEPS", "PROMOTION_CATEGORIES", "PROMOTION_BRANDS", "PROMOTION_ITEMS", "PROMOTIONS",
-  "STOCK_MOVEMENTS", "DISPOSAL_DETAILS", "DISPOSAL_REQUESTS", "INVENTORY_CHECK_DETAILS", "INVENTORY_CHECKS", "TRANSFER_NOTE_ITEMS",
-  "TRANSFER_NOTES", "DISPLAY_STOCK", "PURCHASE_ORDER_DETAILS", "PURCHASE_ORDERS", "BATCHES", "PRODUCT_IMAGES", "PRODUCTS",
+  "STOCK_MOVEMENTS", "DISPOSAL_DISCONTINUE_PRODUCTS", "DISPOSAL_DETAILS", "DISPOSAL_REQUESTS", "INVENTORY_CHECK_VERIFIED_LOTS",
+  "INVENTORY_CHECK_SCOPES", "INVENTORY_CHECK_DETAILS", "INVENTORY_CHECKS", "TRANSFER_NOTE_ITEMS", "TRANSFER_NOTES", "PURCHASE_ORDER_DETAILS", "PURCHASE_ORDERS", "BATCHES", "PRODUCT_IMAGES", "PRODUCTS",
   "CATEGORIES", "BRANDS", "SUPPLIERS", "CUSTOMERS", "CUSTOMER_TIERS", "RETURN_POLICY_RULES", "RETURN_POLICIES", "SYSTEM_SETTINGS",
   "REFRESH_TOKENS", "USER_ROLES", "ROLE_PERMISSIONS", "ROLES", "PERMISSIONS", "USERS", "IDEMPOTENCY_KEYS",
 ];
@@ -165,7 +165,7 @@ async function main() {
     await prisma.product.create({
       data: {
         id: p.id, sku: p.sku, barcode: p.barcode || null, productName: p.productName, categoryId: catId.get(p.categoryCode)!, brandId: brandId.get(p.brandCode)!,
-        unit: p.unit, volume: p.volume ?? null, skinType: Array.isArray(p.skinType) ? p.skinType.join(",") : p.skinType ?? null,
+        unit: p.unit, volume: p.volume ?? null, skinType: Array.isArray(p.skinType) ? p.skinType : p.skinType ? [p.skinType] : [],
         retailPrice: p.retailPrice, taxRate: p.taxRate, minStockAlert: p.minStockAlert ?? 5, description: p.description ?? null,
         imageUrl: images[0]?.url ?? null, isSellable: p.isSellable !== false, status: p.status, packagingDetail: p.packagingDetail ?? null,
         shelfLifeMonths: p.shelfLifeMonths ?? null, shelfLifeValue: p.shelfLifeValue ?? null, shelfLifeUnit: p.shelfLifeUnit ?? null,
@@ -201,6 +201,8 @@ async function main() {
       data: {
         id: b.id, productId: b.productId, lotCode: b.lotCode, mfgDate: dateOnly(b.mfgDate), expDate: dateOnly(b.expDate)!, costPrice: b.costPrice,
         onHandQty: b.onHandQty, blockedQty: b.blockedQty, createdAt: ts(b.createdAt)!,
+        // Dữ liệu cũ chưa tách vị trí: coi cả lô đang ở kho (như mock FE mới).
+        warehouseQuantity: b.warehouseQty ?? b.onHandQty,
       },
     });
   }
@@ -223,8 +225,8 @@ async function main() {
   for (const c of t.inventoryChecks) {
     await prisma.inventoryCheck.create({
       data: {
-        id: c.id, checkCode: c.checkCode, checkType: c.checkType, scopeNote: c.scopeNote ?? null, scheduledAt: ts(c.scheduledAt), assignedToId: c.assignedTo ?? null,
-        status: c.status, snapshotAt: ts(c.snapshotAt)!, createdBy: c.createdBy, submittedAt: ts(c.submittedAt), approvedBy: c.approvedBy ?? null,
+        id: c.id, checkCode: c.checkCode, recordType: c.recordType ?? "CHECK", checkType: c.checkType, scopeNote: c.scopeNote ?? null, scheduledAt: ts(c.scheduledAt), assignedToId: c.assignedTo ?? null,
+        status: c.status, snapshotAt: ts(c.snapshotAt)!, createdAt: ts(c.snapshotAt)!, createdBy: c.createdBy, submittedAt: ts(c.submittedAt), approvedBy: c.approvedBy ?? null,
         approvedAt: ts(c.approvedAt), rejectReason: c.rejectReason ?? null,
         details: {
           create: c.lines.map((l: AnyRec) => ({
@@ -242,7 +244,7 @@ async function main() {
       data: {
         id: d.id, disposalCode: d.disposalCode, issueType: d.issueType, reasonCode: d.reasonCode, status: d.status, reason: d.reason, requestedBy: d.requestedBy,
         createdAt: ts(d.createdAt)!, approvedBy: d.approvedBy ?? null, approvedAt: ts(d.approvedAt), rejectReason: d.rejectReason ?? null,
-        discontinueProductIds: d.discontinueProductIds?.length ? d.discontinueProductIds.join(",") : null,
+        discontinueProducts: { create: (d.discontinueProductIds ?? []).map((productId: number) => ({ productId })) },
         details: {
           create: d.lines.map((l: AnyRec) => ({
             id: l.id, batchId: l.batchId, quantity: l.quantity, blockedAddedQty: l.blockedAddedQty ?? 0, unitCost: l.unitCost ?? null, itemReason: l.itemReason ?? null,

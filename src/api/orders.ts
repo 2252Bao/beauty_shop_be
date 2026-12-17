@@ -6,20 +6,25 @@ import { HttpError, filterOf, keywordOf, notFound, num, ok, paginate, parseBody 
 import type { CtxUser, Route } from "../core/router";
 import { dayVN, endOfDayVN, startOfDayVN } from "../core/time";
 import { splitByBatches } from "../domain/pricing";
-import { sellableQty } from "../domain/stock/batch";
 import type { CartInput } from "../types/pos";
 import { defaultPolicy, recordPoints, tierForSpend, tierRank } from "./loyalty-lib";
 import {
-  currentShiftOf, exchangeCreditOf, isPosSellable, loadCustomer, loadProducts, loadSnapshot, nearExpiryOf, nextOrderCode,
-  orderInclude, priceCart, returnInclude, sellableBatches, sellableTotal, toOrderListItem, toOrderRecord, toReturnListItem, voucherRejection,
+  currentShiftOf, exchangeCreditOf, isPosSellable, loadCustomer, loadProducts, loadSaleBatches, loadSnapshot, locationTotals, nearExpiryOf,
+  nextOrderCode, orderInclude, priceCart, returnInclude, sellableBatches, sellableTotal, settlementAmount, toOrderListItem, toOrderRecord,
+  toReturnListItem, voucherRejection, type SnapshotBatch,
 } from "./sales-lib";
-import { applyStockChange, assertBatchNotLocked, toBatch, type Tx } from "./stock-lib";
+import {
+  activeCheckIds, applyStockChange, assertBatchNotLocked, displayQtyOf, locationOf, locationSellableQty, warehouseChangeOf,
+  type StockLocation, type Tx,
+} from "./stock-lib";
 
 const cartSchema = z.object({
   items: z.array(z.object({
     productId: z.number().int(),
     quantity: z.number().int().positive("Số lượng phải lớn hơn 0"),
     batchId: z.number().int().nullish(),
+    /** true = lấy trên kệ, false = lấy trong kho, bỏ trống = cả hai (kho trước). */
+    takeFromDisplay: z.boolean().optional(),
   })).default([]),
   customerId: z.number().int().nullable().default(null),
   voucherCode: z.string().trim().nullable().default(null),
@@ -56,6 +61,29 @@ async function findOrder(id: string, db: Tx | typeof prisma = prisma) {
   return order;
 }
 
+/**
+ * Nơi lấy hàng của một lô khi bán. Thu ngân chọn kệ/kho thì theo đó; không chọn thì lấy cả hai (kho trước),
+ * trừ khi một nơi đang khóa kiểm kê thì chỉ lấy nơi còn lại. Giống `mocks/sales-complete.ts`.
+ */
+function saleLocationOf(takeFromDisplay: boolean | undefined, batch: { lockedByCheckId: number | null; displayLockedByCheckId: number | null }): StockLocation {
+  if (takeFromDisplay !== undefined) return takeFromDisplay ? "DISPLAY" : "WAREHOUSE";
+  if (batch.lockedByCheckId) return "DISPLAY";
+  if (batch.displayLockedByCheckId) return "WAREHOUSE";
+  return "MIXED";
+}
+
+/** Bỏ khóa kiểm kê còn sót của phiếu đã xong/hủy trên lô (để không chặn bán nhầm). */
+export async function releaseStaleLocks(tx: Tx, batchId: number, active: Set<number>) {
+  const batch = await tx.batch.findUniqueOrThrow({ where: { id: batchId } });
+  const staleWarehouse = batch.lockedByCheckId !== null && !active.has(batch.lockedByCheckId);
+  const staleDisplay = batch.displayLockedByCheckId !== null && !active.has(batch.displayLockedByCheckId);
+  if (!staleWarehouse && !staleDisplay) return batch;
+  return tx.batch.update({
+    where: { id: batchId },
+    data: { ...(staleWarehouse ? { lockedByCheckId: null } : {}), ...(staleDisplay ? { displayLockedByCheckId: null } : {}) },
+  });
+}
+
 /** Hoàn tất đơn = một giao dịch (luật 40). Port từ `mocks/sales-complete.ts`. */
 export async function completeSale(input: CompleteInput, user: CtxUser, now: Date): Promise<number> {
   return prisma.$transaction(async (tx) => {
@@ -79,12 +107,15 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
     if (input.pointsRequested > 0 && quote.pointsUsed < Math.floor(input.pointsRequested)) {
       throw new HttpError(422, "POS_POINTS_EXCEED_LIMIT", "Số điểm dùng vượt mức tối đa cho phép của đơn");
     }
+    // Chỉ tiền mặt làm tròn đến 1.000đ, trên số còn phải thu sau khi trừ tín dụng đổi hàng. Giá từng dòng giữ nguyên.
+    const due = settlementAmount(quote.amountDue, input.paymentMethod);
+    const roundingAdjustment = due - quote.amountDue;
     let received: number | null = null;
     let change: number | null = null;
     if (input.paymentMethod === "CASH") {
       received = input.amountReceived ?? 0;
-      if (received < quote.amountDue) throw new HttpError(422, "POS_CASH_INSUFFICIENT", "Khách đưa thiếu tiền, không thể hoàn tất đơn");
-      change = received - quote.amountDue;
+      if (received < due) throw new HttpError(422, "POS_CASH_INSUFFICIENT", "Khách đưa thiếu tiền, không thể hoàn tất đơn");
+      change = received - due;
     }
 
     const policy = await defaultPolicy(tx);
@@ -94,7 +125,9 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
       orderPromotionId: pricing.orderPromotionId, subtotalAmount: pricing.subtotalAmount, lineDiscountAmount: pricing.lineDiscountAmount,
       tierDiscountAmount: pricing.tierDiscountAmount, orderDiscountAmount: pricing.orderDiscountAmount, pointsUsed: pricing.pointsUsed,
       pointsDiscountAmount: pricing.pointsDiscountAmount, discountAmount: pricing.discountAmount, taxAmount: pricing.taxAmount,
-      totalAmount: pricing.totalAmount, exchangeReturnId: input.exchangeReturnId ?? null, exchangeCreditAmount: credit,
+      // totalAmount = số khách thực trả (đã làm tròn); doanh thu/điểm dùng totalAmount - roundingAdjustment.
+      totalAmount: pricing.totalAmount + roundingAdjustment, roundingAdjustment,
+      exchangeReturnId: input.exchangeReturnId ?? null, exchangeCreditAmount: credit,
       paymentMethod: input.paymentMethod, amountReceived: received, changeDue: change, status: "COMPLETED", completedAt: now,
     };
     const order = draft
@@ -102,15 +135,27 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
       : await tx.order.create({ data: { ...header, createdAt: now } });
 
     const productById = new Map(snap.products.map((p) => [p.id, p]));
+    const takeFromDisplayOf = new Map<number, boolean | undefined>();
+    for (const item of input.items) {
+      if (!takeFromDisplayOf.has(item.productId) || takeFromDisplayOf.get(item.productId) === undefined) {
+        takeFromDisplayOf.set(item.productId, item.takeFromDisplay);
+      }
+    }
+    const active = await activeCheckIds(tx);
     for (const [i, line] of pricing.lines.entries()) {
       const product = productById.get(line.productId);
       if (!product) continue;
       const parts = splitByBatches(line, allocations[i].map((a) => ({ batchId: a.batchId, quantity: a.quantity })));
       for (const part of parts) {
-        const batch = await tx.batch.findUniqueOrThrow({ where: { id: part.batchId } });
-        assertBatchNotLocked(batch);
+        const batch = await releaseStaleLocks(tx, part.batchId, active);
+        const location = saleLocationOf(takeFromDisplayOf.get(line.productId), batch);
+        assertBatchNotLocked(batch, location);
+        const loc = locationOf(batch);
+        const warehouseBefore = loc.warehouseQty;
+        const displayBefore = displayQtyOf(loc);
+        const warehouseTakenQty = -warehouseChangeOf(loc, -part.quantity, location);
         await applyStockChange(tx, {
-          batchId: batch.id, change: -part.quantity, referenceType: "SALE", referenceId: order.id,
+          batchId: batch.id, change: -part.quantity, location, referenceType: "SALE", referenceId: order.id,
           reason: line.lineType === "GIFT" ? `Bán hàng ${orderCode} (quà tặng)` : `Bán hàng ${orderCode}`, userId: user.id, createdAt: now,
         });
         await tx.orderDetail.create({
@@ -119,6 +164,7 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
             costPrice: batch.costPrice, taxRate: product.taxRate, taxAmount: part.taxAmount, lineType: part.lineType,
             linePromotionId: part.linePromotionId, promoGroupNo: part.promoGroupNo, lineDiscount: part.lineDiscount,
             tierDiscount: part.tierDiscount, orderDiscount: part.orderDiscount, pointsDiscount: part.pointsDiscount, lineTotal: part.lineTotal,
+            sourceLocation: location, warehouseBefore, displayBefore, warehouseTakenQty,
           },
         });
       }
@@ -169,7 +215,10 @@ export async function saveDraft(input: DraftInput, user: CtxUser, now: Date) {
   const existing = input.draftId ? await prisma.order.findFirst({ where: { id: input.draftId, status: "DRAFT" } }) : null;
   if (input.draftId && !existing) throw new HttpError(409, "POS_DRAFT_NOT_FOUND", "Đơn nháp không còn tồn tại hoặc đã được xử lý");
   const cart = {
-    items: input.items.map((i) => ({ productId: i.productId, quantity: i.quantity, batchId: i.batchId ?? null })),
+    items: input.items.map((i) => ({
+      productId: i.productId, quantity: i.quantity, batchId: i.batchId ?? null,
+      ...(i.takeFromDisplay !== undefined ? { takeFromDisplay: i.takeFromDisplay } : {}),
+    })),
     customerId: input.customerId,
     voucherCode: input.voucherCode,
     pointsRequested: input.pointsRequested,
@@ -206,7 +255,7 @@ export const orderRoutes: Route[] = [
       const priceSort = (query.get("priceSort") ?? query.get("sortPrice") ?? "").trim().toLowerCase();
       const today = dayVN(now);
       const products = (await loadProducts(prisma, { status: "ACTIVE", isSellable: true })).filter(isPosSellable);
-      const batches = (await prisma.batch.findMany({ where: { productId: { in: products.map((p) => p.id) } } })).map(toBatch);
+      const batches = await loadSaleBatches(prisma, { productId: { in: products.map((p) => p.id) } });
       let items = products
         .filter((p) => {
           if (code) return (p.barcode ?? "").toLowerCase() === code || p.sku.toLowerCase() === code;
@@ -221,6 +270,7 @@ export const orderRoutes: Route[] = [
           return {
             id: p.id, sku: p.sku, barcode: p.barcode ?? null, productName: p.productName, brandCode: p.brandCode, brandName: p.brandName,
             categoryCode: p.categoryCode, categoryName: p.categoryName, retailPrice: p.retailPrice, sellableQty: total,
+            ...locationTotals(batches, p.id, today),
             firstLotCode: lots[0]?.lotCode ?? null, firstLotExpDate: lots[0]?.expDate ?? null,
             nearExpiry: lots[0] ? nearExpiryOf(lots[0].expDate, today, p) : false,
           };
@@ -240,9 +290,10 @@ export const orderRoutes: Route[] = [
       const productId = Number(params.id) || -1;
       const today = dayVN(now);
       const [product] = await loadProducts(prisma, { id: productId });
-      const batches = (await prisma.batch.findMany({ where: { productId } })).map(toBatch);
+      const batches: SnapshotBatch[] = await loadSaleBatches(prisma, { productId });
       return ok(sellableBatches(batches, productId, today).map((b) => ({
-        batchId: b.id, lotCode: b.lotCode, expDate: b.expDate, sellableQty: sellableQty(b, today),
+        batchId: b.id, lotCode: b.lotCode, expDate: b.expDate, sellableQty: locationSellableQty(b, today),
+        warehouseQty: locationSellableQty(b, today, false), displayQty: locationSellableQty(b, today, true),
         nearExpiry: product ? nearExpiryOf(b.expDate, today, product) : false,
       })), "Lấy danh sách lô bán được thành công");
     },
@@ -338,7 +389,8 @@ export const orderRoutes: Route[] = [
       const completed = rows.filter((o) => o.status === "COMPLETED");
       const summary = {
         completedCount: completed.length,
-        totalRevenue: completed.reduce((s, o) => s + num(o.totalAmount), 0),
+        // Doanh thu tính trước làm tròn tiền mặt.
+        totalRevenue: completed.reduce((s, o) => s + num(o.totalAmount) - num(o.roundingAdjustment), 0),
         cashCollected: completed.filter((o) => o.paymentMethod === "CASH").reduce((s, o) => s + num(o.totalAmount) - num(o.exchangeCreditAmount), 0),
       };
       return ok({ ...paginate(rows.map(toOrderListItem), query, 10), summary }, "Lấy lịch sử đơn hàng thành công");

@@ -8,7 +8,10 @@ import { compactDayVN, dateOnly, isoVN } from "../core/time";
 import { adjustBlockedQty, applyStockChange, assertBatchNotLocked, nextDailyCode, type StockReferenceType, type Tx } from "./stock-lib";
 
 const ISSUE_TYPES = ["DESTROY", "TESTER", "RETURN_TO_SUPPLIER"] as const;
-const REASON_CODES = ["EXPIRED", "NEAR_EXPIRY", "DAMAGED", "RECALL", "RETURN_DEFECT", "TESTER_USE"] as const;
+const REASON_CODES = [
+  "EXPIRED", "NEAR_EXPIRY", "DAMAGED", "RECALL",
+  "RETURN_DEFECT", "RETURN_WRONG_PRODUCT", "RETURN_RECALL", "TESTER_USE",
+] as const;
 type IssueType = (typeof ISSUE_TYPES)[number];
 
 const createSchema = z.object({
@@ -30,10 +33,10 @@ export const disposalInclude = {
   requester: { select: { fullName: true } },
   approver: { select: { fullName: true } },
   details: { include: { batch: { include: { product: true } } }, orderBy: { id: "asc" } },
+  discontinueProducts: { select: { productId: true }, orderBy: { productId: "asc" } },
 } satisfies Prisma.DisposalRequestInclude;
 type DisposalRow = Prisma.DisposalRequestGetPayload<{ include: typeof disposalInclude }>;
 
-const parseIds = (s: string | null) => (s ? s.split(",").map(Number).filter((n) => n > 0) : []);
 
 /** `DisposalDetail` của FE. */
 export function toDisposal(d: DisposalRow) {
@@ -50,7 +53,7 @@ export function toDisposal(d: DisposalRow) {
     unitCost: numOrNull(l.unitCost),
     itemReason: l.itemReason,
   }));
-  const ids = parseIds(d.discontinueProductIds);
+  const ids = d.discontinueProducts.map((x) => x.productId);
   return {
     id: d.id,
     disposalCode: d.disposalCode,
@@ -112,7 +115,8 @@ export async function approveDisposalInTx(tx: Tx, disposalId: number, user: CtxU
     });
   }
   await tx.disposalRequest.update({ where: { id: disposal.id }, data: { status: "APPROVED", approvedBy: user.id, approvedAt: now } });
-  for (const pid of parseIds(disposal.discontinueProductIds)) {
+  const discontinue = await tx.disposalDiscontinueProduct.findMany({ where: { disposalId: disposal.id }, orderBy: { productId: "asc" } });
+  for (const { productId: pid } of discontinue) {
     const stillWaiting = await tx.disposalDetail.count({ where: { batch: { productId: pid }, disposal: { status: "WAITING_APPROVAL" } } });
     const stock = await tx.batch.aggregate({ where: { productId: pid }, _sum: { onHandQty: true } });
     if (stillWaiting === 0 && (stock._sum.onHandQty ?? 0) === 0) {
@@ -133,7 +137,7 @@ export async function disposeProductStockForDeactivate(input: {
   return prisma.$transaction(async (tx) => {
     const product = await tx.product.findUniqueOrThrow({ where: { id: productId } });
     const activeBatches = await tx.batch.findMany({ where: { productId, onHandQty: { gt: 0 } }, orderBy: { id: "asc" } });
-    activeBatches.forEach(assertBatchNotLocked);
+    activeBatches.forEach((b) => assertBatchNotLocked(b));
     const pending = await tx.disposalRequest.findMany({
       where: { status: "WAITING_APPROVAL", details: { some: { batch: { productId } } } },
       include: { details: { include: { batch: true } } },
@@ -155,7 +159,7 @@ export async function disposeProductStockForDeactivate(input: {
         const created = await tx.disposalRequest.create({
           data: {
             disposalCode, issueType: "DESTROY", reasonCode, status: "APPROVED", reason, requestedBy: user.id, createdAt: now,
-            approvedBy: user.id, approvedAt: now, discontinueProductIds: String(productId),
+            approvedBy: user.id, approvedAt: now, discontinueProducts: { create: { productId } },
           },
         });
         for (const batch of remaining) {
@@ -185,9 +189,11 @@ export async function disposeProductStockForDeactivate(input: {
 
     // Chỉ có quyền lập phiếu (nhân viên kho): cách ly chờ Quản lý duyệt.
     for (const p of pending) {
-      const ids = new Set(parseIds(p.discontinueProductIds));
-      ids.add(productId);
-      await tx.disposalRequest.update({ where: { id: p.id }, data: { discontinueProductIds: [...ids].join(",") } });
+      await tx.disposalDiscontinueProduct.upsert({
+        where: { disposalId_productId: { disposalId: p.id, productId } },
+        create: { disposalId: p.id, productId },
+        update: {},
+      });
     }
     const lines: { batchId: number; quantity: number; blockedAddedQty: number }[] = [];
     for (const batch of activeBatches) {
@@ -202,7 +208,7 @@ export async function disposeProductStockForDeactivate(input: {
       const created = await tx.disposalRequest.create({
         data: {
           disposalCode, issueType: "DESTROY", reasonCode, status: "WAITING_APPROVAL", reason, requestedBy: user.id, createdAt: now,
-          discontinueProductIds: String(productId),
+          discontinueProducts: { create: { productId } },
           details: { create: lines.map((l) => ({ ...l, itemReason: "Cách ly chờ xuất hủy để ngừng kinh doanh" })) },
         },
       });

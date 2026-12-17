@@ -131,7 +131,7 @@ CREATE TABLE "PRODUCTS" (
     "brand_id" INTEGER NOT NULL,
     "unit" VARCHAR(20) NOT NULL DEFAULT 'Chai',
     "volume" VARCHAR(30),
-    "skin_type" VARCHAR(50),
+    "skin_type" VARCHAR(30)[] DEFAULT ARRAY[]::VARCHAR(30)[],
     "retail_price" DECIMAL(12,2) NOT NULL,
     "tax_rate" DECIMAL(4,2) NOT NULL DEFAULT 0.10,
     "min_stock_alert" INTEGER NOT NULL DEFAULT 5,
@@ -185,19 +185,10 @@ CREATE TABLE "BATCHES" (
     "warehouse_quantity" INTEGER NOT NULL DEFAULT 0,
     "blocked_qty" INTEGER NOT NULL DEFAULT 0,
     "locked_by_check_id" INTEGER,
+    "display_locked_by_check_id" INTEGER,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "BATCHES_pkey" PRIMARY KEY ("batch_id")
-);
-
--- CreateTable
-CREATE TABLE "DISPLAY_STOCK" (
-    "id" SERIAL NOT NULL,
-    "batch_id" INTEGER NOT NULL,
-    "quantity" INTEGER NOT NULL DEFAULT 0,
-    "updated_at" TIMESTAMP(3) NOT NULL,
-
-    CONSTRAINT "DISPLAY_STOCK_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -235,6 +226,10 @@ CREATE TABLE "TRANSFER_NOTE_ITEMS" (
     "product_id" INTEGER NOT NULL,
     "batch_id" INTEGER NOT NULL,
     "quantity" INTEGER NOT NULL,
+    "warehouse_before" INTEGER,
+    "warehouse_after" INTEGER,
+    "display_before" INTEGER,
+    "display_after" INTEGER,
 
     CONSTRAINT "TRANSFER_NOTE_ITEMS_pkey" PRIMARY KEY ("transfer_note_item_id")
 );
@@ -243,19 +238,33 @@ CREATE TABLE "TRANSFER_NOTE_ITEMS" (
 CREATE TABLE "INVENTORY_CHECKS" (
     "check_id" SERIAL NOT NULL,
     "check_code" VARCHAR(50) NOT NULL,
+    "record_type" VARCHAR(10) NOT NULL DEFAULT 'CHECK',
+    "schedule_id" INTEGER,
     "check_type" VARCHAR(20) NOT NULL DEFAULT 'WAREHOUSE',
     "scope_note" VARCHAR(255),
     "scheduled_at" TIMESTAMP(3),
     "assigned_to_id" INTEGER,
     "status" VARCHAR(30) NOT NULL DEFAULT 'IN_PROGRESS',
-    "snapshot_at" TIMESTAMP(3) NOT NULL,
+    "snapshot_at" TIMESTAMP(3),
     "created_by" INTEGER NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "submitted_at" TIMESTAMP(3),
     "approved_by" INTEGER,
     "approved_at" TIMESTAMP(3),
     "reject_reason" TEXT,
+    "cancel_reason" TEXT,
 
     CONSTRAINT "INVENTORY_CHECKS_pkey" PRIMARY KEY ("check_id")
+);
+
+-- CreateTable
+CREATE TABLE "INVENTORY_CHECK_SCOPES" (
+    "scope_id" SERIAL NOT NULL,
+    "check_id" INTEGER NOT NULL,
+    "batch_id" INTEGER,
+    "product_id" INTEGER,
+
+    CONSTRAINT "INVENTORY_CHECK_SCOPES_pkey" PRIMARY KEY ("scope_id")
 );
 
 -- CreateTable
@@ -273,6 +282,16 @@ CREATE TABLE "INVENTORY_CHECK_DETAILS" (
 );
 
 -- CreateTable
+CREATE TABLE "INVENTORY_CHECK_VERIFIED_LOTS" (
+    "verified_lot_id" SERIAL NOT NULL,
+    "check_detail_id" INTEGER NOT NULL,
+    "batch_id" INTEGER NOT NULL,
+    "quantity_change" INTEGER NOT NULL,
+
+    CONSTRAINT "INVENTORY_CHECK_VERIFIED_LOTS_pkey" PRIMARY KEY ("verified_lot_id")
+);
+
+-- CreateTable
 CREATE TABLE "DISPOSAL_REQUESTS" (
     "disposal_id" SERIAL NOT NULL,
     "disposal_code" VARCHAR(50) NOT NULL,
@@ -285,9 +304,16 @@ CREATE TABLE "DISPOSAL_REQUESTS" (
     "approved_by" INTEGER,
     "approved_at" TIMESTAMP(3),
     "reject_reason" TEXT,
-    "discontinue_product_ids" VARCHAR(255),
 
     CONSTRAINT "DISPOSAL_REQUESTS_pkey" PRIMARY KEY ("disposal_id")
+);
+
+-- CreateTable
+CREATE TABLE "DISPOSAL_DISCONTINUE_PRODUCTS" (
+    "disposal_id" INTEGER NOT NULL,
+    "product_id" INTEGER NOT NULL,
+
+    CONSTRAINT "DISPOSAL_DISCONTINUE_PRODUCTS_pkey" PRIMARY KEY ("disposal_id","product_id")
 );
 
 -- CreateTable
@@ -537,6 +563,7 @@ CREATE TABLE "ORDERS" (
     "discount_amount" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "tax_amount" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "total_amount" DECIMAL(12,2) NOT NULL,
+    "rounding_adjustment" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "exchange_return_id" INTEGER,
     "exchange_credit_amount" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "tier_return_window_days" INTEGER,
@@ -571,6 +598,9 @@ CREATE TABLE "ORDER_DETAILS" (
     "points_discount" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "line_total" DECIMAL(12,2) NOT NULL,
     "source_location" VARCHAR(20) NOT NULL DEFAULT 'DISPLAY',
+    "warehouse_before" INTEGER,
+    "display_before" INTEGER,
+    "warehouse_taken_qty" INTEGER,
 
     CONSTRAINT "ORDER_DETAILS_pkey" PRIMARY KEY ("order_detail_id")
 );
@@ -586,6 +616,7 @@ CREATE TABLE "RETURN_ORDERS" (
     "return_reason" VARCHAR(30) NOT NULL,
     "return_note" TEXT,
     "total_refund_amount" DECIMAL(12,2) NOT NULL,
+    "rounding_adjustment" DECIMAL(12,2) NOT NULL DEFAULT 0,
     "refund_method" VARCHAR(20),
     "points_revoked" INTEGER NOT NULL DEFAULT 0,
     "status" VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
@@ -681,9 +712,6 @@ CREATE INDEX "BATCHES_product_id_exp_date_idx" ON "BATCHES"("product_id", "exp_d
 CREATE UNIQUE INDEX "BATCHES_product_id_lot_code_key" ON "BATCHES"("product_id", "lot_code");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "DISPLAY_STOCK_batch_id_key" ON "DISPLAY_STOCK"("batch_id");
-
--- CreateIndex
 CREATE INDEX "STOCK_MOVEMENTS_batch_id_created_at_idx" ON "STOCK_MOVEMENTS"("batch_id", "created_at");
 
 -- CreateIndex
@@ -699,10 +727,28 @@ CREATE INDEX "TRANSFER_NOTE_ITEMS_transfer_note_id_idx" ON "TRANSFER_NOTE_ITEMS"
 CREATE UNIQUE INDEX "INVENTORY_CHECKS_check_code_key" ON "INVENTORY_CHECKS"("check_code");
 
 -- CreateIndex
+CREATE INDEX "INVENTORY_CHECKS_schedule_id_idx" ON "INVENTORY_CHECKS"("schedule_id");
+
+-- CreateIndex
+CREATE INDEX "INVENTORY_CHECKS_record_type_status_idx" ON "INVENTORY_CHECKS"("record_type", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "INVENTORY_CHECK_SCOPES_check_id_batch_id_key" ON "INVENTORY_CHECK_SCOPES"("check_id", "batch_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "INVENTORY_CHECK_SCOPES_check_id_product_id_key" ON "INVENTORY_CHECK_SCOPES"("check_id", "product_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "INVENTORY_CHECK_DETAILS_check_id_batch_id_key" ON "INVENTORY_CHECK_DETAILS"("check_id", "batch_id");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "INVENTORY_CHECK_VERIFIED_LOTS_check_detail_id_batch_id_key" ON "INVENTORY_CHECK_VERIFIED_LOTS"("check_detail_id", "batch_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "DISPOSAL_REQUESTS_disposal_code_key" ON "DISPOSAL_REQUESTS"("disposal_code");
+
+-- CreateIndex
+CREATE INDEX "DISPOSAL_DISCONTINUE_PRODUCTS_product_id_idx" ON "DISPOSAL_DISCONTINUE_PRODUCTS"("product_id");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "SUPPLIERS_supplier_code_key" ON "SUPPLIERS"("supplier_code");
@@ -813,7 +859,7 @@ ALTER TABLE "BATCHES" ADD CONSTRAINT "BATCHES_product_id_fkey" FOREIGN KEY ("pro
 ALTER TABLE "BATCHES" ADD CONSTRAINT "BATCHES_locked_by_check_id_fkey" FOREIGN KEY ("locked_by_check_id") REFERENCES "INVENTORY_CHECKS"("check_id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "DISPLAY_STOCK" ADD CONSTRAINT "DISPLAY_STOCK_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "BATCHES"("batch_id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "BATCHES" ADD CONSTRAINT "BATCHES_display_locked_by_check_id_fkey" FOREIGN KEY ("display_locked_by_check_id") REFERENCES "INVENTORY_CHECKS"("check_id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "STOCK_MOVEMENTS" ADD CONSTRAINT "STOCK_MOVEMENTS_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "BATCHES"("batch_id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -843,6 +889,18 @@ ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_approved_by_fkey
 ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_assigned_to_id_fkey" FOREIGN KEY ("assigned_to_id") REFERENCES "USERS"("user_id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_schedule_id_fkey" FOREIGN KEY ("schedule_id") REFERENCES "INVENTORY_CHECKS"("check_id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "INVENTORY_CHECK_SCOPES" ADD CONSTRAINT "INVENTORY_CHECK_SCOPES_check_id_fkey" FOREIGN KEY ("check_id") REFERENCES "INVENTORY_CHECKS"("check_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "INVENTORY_CHECK_SCOPES" ADD CONSTRAINT "INVENTORY_CHECK_SCOPES_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "BATCHES"("batch_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "INVENTORY_CHECK_SCOPES" ADD CONSTRAINT "INVENTORY_CHECK_SCOPES_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "PRODUCTS"("product_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "INVENTORY_CHECK_DETAILS" ADD CONSTRAINT "INVENTORY_CHECK_DETAILS_check_id_fkey" FOREIGN KEY ("check_id") REFERENCES "INVENTORY_CHECKS"("check_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -852,10 +910,22 @@ ALTER TABLE "INVENTORY_CHECK_DETAILS" ADD CONSTRAINT "INVENTORY_CHECK_DETAILS_ba
 ALTER TABLE "INVENTORY_CHECK_DETAILS" ADD CONSTRAINT "INVENTORY_CHECK_DETAILS_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "PRODUCTS"("product_id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "INVENTORY_CHECK_VERIFIED_LOTS" ADD CONSTRAINT "INVENTORY_CHECK_VERIFIED_LOTS_check_detail_id_fkey" FOREIGN KEY ("check_detail_id") REFERENCES "INVENTORY_CHECK_DETAILS"("check_detail_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "INVENTORY_CHECK_VERIFIED_LOTS" ADD CONSTRAINT "INVENTORY_CHECK_VERIFIED_LOTS_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "BATCHES"("batch_id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "DISPOSAL_REQUESTS" ADD CONSTRAINT "DISPOSAL_REQUESTS_requested_by_fkey" FOREIGN KEY ("requested_by") REFERENCES "USERS"("user_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "DISPOSAL_REQUESTS" ADD CONSTRAINT "DISPOSAL_REQUESTS_approved_by_fkey" FOREIGN KEY ("approved_by") REFERENCES "USERS"("user_id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DISPOSAL_DISCONTINUE_PRODUCTS" ADD CONSTRAINT "DISPOSAL_DISCONTINUE_PRODUCTS_disposal_id_fkey" FOREIGN KEY ("disposal_id") REFERENCES "DISPOSAL_REQUESTS"("disposal_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DISPOSAL_DISCONTINUE_PRODUCTS" ADD CONSTRAINT "DISPOSAL_DISCONTINUE_PRODUCTS_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "PRODUCTS"("product_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "DISPOSAL_DETAILS" ADD CONSTRAINT "DISPOSAL_DETAILS_disposal_id_fkey" FOREIGN KEY ("disposal_id") REFERENCES "DISPOSAL_REQUESTS"("disposal_id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -995,3 +1065,15 @@ ALTER TABLE "CASH_MOVEMENTS" ADD CONSTRAINT "CASH_MOVEMENTS_created_by_fkey" FOR
 -- AddForeignKey
 ALTER TABLE "CASH_MOVEMENTS" ADD CONSTRAINT "CASH_MOVEMENTS_return_id_fkey" FOREIGN KEY ("return_id") REFERENCES "RETURN_ORDERS"("return_id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- ==========================================
+-- Ràng buộc CHECK (Prisma không sinh được; thêm tay, giữ khi sinh lại schema.sql)
+-- ==========================================
+ALTER TABLE "BATCHES" ADD CONSTRAINT "BATCHES_warehouse_quantity_range_check" CHECK ("warehouse_quantity" >= 0 AND "warehouse_quantity" <= "on_hand_qty");
+ALTER TABLE "BATCHES" ADD CONSTRAINT "BATCHES_blocked_qty_range_check" CHECK ("blocked_qty" >= 0 AND "blocked_qty" <= "on_hand_qty");
+ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_record_type_check" CHECK ("record_type" IN ('SCHEDULE', 'CHECK'));
+ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_check_type_check" CHECK ("check_type" IN ('WAREHOUSE', 'DISPLAY'));
+ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_snapshot_required_check" CHECK ("record_type" = 'SCHEDULE' OR "snapshot_at" IS NOT NULL);
+ALTER TABLE "INVENTORY_CHECKS" ADD CONSTRAINT "INVENTORY_CHECKS_schedule_parent_check" CHECK ("record_type" = 'CHECK' OR "schedule_id" IS NULL);
+ALTER TABLE "INVENTORY_CHECK_SCOPES" ADD CONSTRAINT "INVENTORY_CHECK_SCOPES_one_target_check" CHECK (num_nonnulls("batch_id", "product_id") = 1);
+ALTER TABLE "INVENTORY_CHECK_VERIFIED_LOTS" ADD CONSTRAINT "INVENTORY_CHECK_VERIFIED_LOTS_nonzero_check" CHECK ("quantity_change" <> 0);
+ALTER TABLE "ORDER_DETAILS" ADD CONSTRAINT "ORDER_DETAILS_source_location_check" CHECK ("source_location" IN ('WAREHOUSE', 'DISPLAY', 'MIXED'));

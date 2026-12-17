@@ -3,22 +3,25 @@ import { z } from "zod";
 import prisma from "../config/prisma";
 import { HttpError, filterOf, keywordOf, notFound, num, ok, paginate, parseBody } from "../core/http";
 import type { CtxUser, Route } from "../core/router";
-import { dayVN, isoVN } from "../core/time";
+import { dayVN, endOfDayVN, isoVN, startOfDayVN } from "../core/time";
 import { calculateReturn, type Promotion as DomainPromotion, type StoredLine } from "../domain/pricing";
 import { daysUntilExpiry } from "../domain/stock/batch";
 import type { RefundMethod, ReturnItemInput } from "../types/pos";
 import { recordPoints } from "./loyalty-lib";
-import { canSeeAll } from "./orders";
+import { activeCheckIds } from "./stock-lib";
+import { canSeeAll, releaseStaleLocks } from "./orders";
 import { buildUsageIndex, loadPromotions, toDomainPromotions } from "./promo-lib";
 import {
-  currentShiftOf, loadSnapshot, nextReturnCode, orderInclude, returnInclude, summarizeShift, toOrderRecord, toReturnListItem, toReturnRecord,
-  type OrderRecordView,
+  currentShiftOf, loadSnapshot, nextReturnCode, orderInclude, returnInclude, settlementAmount, summarizeShift, toOrderRecord, toReturnListItem,
+  toReturnRecord, type OrderRecordView,
 } from "./sales-lib";
 import { adjustBlockedQty, applyStockChange, assertBatchNotLocked, type Tx } from "./stock-lib";
 
 const quoteSchema = z.object({
   originalOrderId: z.number().int(),
   reason: z.enum(["DEFECTIVE", "CHANGE_OF_MIND"], { error: "Chọn lý do trả hàng" }),
+  /** Báo giá theo hình thức hoàn để tính làm tròn tiền mặt. */
+  refundMethod: z.enum(["CASH", "BANK_TRANSFER", "EXCHANGE"]).optional(),
   items: z.array(z.object({
     orderDetailId: z.number().int(),
     quantity: z.number().int().positive("Số lượng trả phải lớn hơn 0"),
@@ -102,7 +105,8 @@ async function evaluateReturn(db: Db, req: QuoteInput, shift: { id: number; open
   let result;
   try {
     result = calculateReturn({
-      order: { totalAmount: order.totalAmount, pointsEarned: order.pointsEarned },
+      // Điểm được tích trên số trước làm tròn, nên thu hồi điểm cũng tính trên số đó.
+      order: { totalAmount: order.totalAmount - order.roundingAdjustment, pointsEarned: order.pointsEarned },
       lines: stored,
       history: info.history,
       items: req.items as ReturnItemInput[],
@@ -120,16 +124,20 @@ async function evaluateReturn(db: Db, req: QuoteInput, shift: { id: number; open
   }
   let refundMethod: RefundMethod = req.reason === "CHANGE_OF_MIND" ? "EXCHANGE" : (req.refundMethod ?? "CASH");
   let cashShortfall = false;
-  if (refundMethod === "CASH" && shift && (await summarizeShift(db, shift)).expectedCash < result.totalRefund) {
+  if (refundMethod === "CASH" && shift && (await summarizeShift(db, shift)).expectedCash < settlementAmount(result.totalRefund, "CASH")) {
     refundMethod = "BANK_TRANSFER";
     cashShortfall = true;
   }
+  // Chỉ hoàn tiền mặt mới làm tròn đến 1.000đ; hoàn chuyển khoản và đổi hàng giữ nguyên số tiền.
+  const totalRefund = settlementAmount(result.totalRefund, refundMethod);
+  const roundingAdjustment = totalRefund - result.totalRefund;
   const names = new Map(order.lines.map((l) => [l.id, l.productName]));
   return {
     order,
     quote: {
       lines: result.lines.map((l) => ({ ...l, productName: names.get(l.orderDetailId) ?? "" })),
-      totalRefund: result.totalRefund,
+      totalRefund,
+      roundingAdjustment,
       pointsRevoked: result.pointsRevoked,
       messages: result.messages,
       refundMethod,
@@ -142,27 +150,32 @@ async function evaluateReturn(db: Db, req: QuoteInput, shift: { id: number; open
 /** Nhận hàng + hoàn tiền = một giao dịch. Port từ `mocks/handlers/returns.ts`. */
 async function createReturn(input: z.infer<typeof createSchema>, user: CtxUser, now: Date): Promise<number> {
   return prisma.$transaction(async (tx) => {
+    if (!(await tx.cashierShift.findFirst({ where: { cashierId: user.id, status: "OPEN" }, select: { id: true } }))) {
+      throw new HttpError(409, "POS_SHIFT_NOT_OPEN", "Chưa mở ca làm việc, không thể lập phiếu đổi trả");
+    }
     const shift = await currentShiftOf(tx, user.id);
     const { order, quote, refundMethod } = await evaluateReturn(tx, input, shift, now);
     const returnCode = await nextReturnCode(tx, now);
     const ret = await tx.returnOrder.create({
       data: {
         returnCode, originalOrderId: order.id, shiftId: shift.id, processedBy: user.id, policyId: order.policyId,
-        returnReason: input.reason, returnNote: input.note || null, totalRefundAmount: quote.totalRefund, refundMethod,
+        returnReason: input.reason, returnNote: input.note || null, totalRefundAmount: quote.totalRefund,
+        roundingAdjustment: quote.roundingAdjustment, refundMethod,
         pointsRevoked: quote.pointsRevoked, status: "COMPLETED", createdAt: now,
         exchangeCreditAmount: refundMethod === "EXCHANGE" ? quote.totalRefund : 0, inventoryRestockedAt: now,
       },
     });
     const conditionOf = new Map(input.items.map((i) => [i.orderDetailId, i.condition]));
+    const active = await activeCheckIds(tx);
     for (const l of quote.lines) {
       const source = order.lines.find((x) => x.id === l.orderDetailId);
       if (!source) continue;
       if (l.kind === "RETURN") {
-        // Cộng tồn lô gốc kèm thẻ kho; hàng lỗi/đã mở cộng cả blocked_qty (luật 14).
-        const batch = await tx.batch.findUniqueOrThrow({ where: { id: source.batchId } });
-        assertBatchNotLocked(batch);
+        // Hàng trả nhập vào KHO: cộng tồn lô gốc kèm thẻ kho; hàng lỗi/đã mở cộng cả blocked_qty (luật 14).
+        const batch = await releaseStaleLocks(tx, source.batchId, active);
+        assertBatchNotLocked(batch, "WAREHOUSE");
         await applyStockChange(tx, {
-          batchId: batch.id, change: l.quantity, referenceType: "RETURN", referenceId: ret.id,
+          batchId: batch.id, change: l.quantity, location: "WAREHOUSE", referenceType: "RETURN", referenceId: ret.id,
           reason: `Nhận hàng trả ${returnCode}`, userId: user.id, createdAt: now,
         });
         if (l.toBlocked) await adjustBlockedQty(tx, batch.id, l.quantity);
@@ -183,7 +196,8 @@ async function createReturn(input: z.infer<typeof createSchema>, user: CtxUser, 
         if (revoke > 0) await recordPoints(tx, customer.id, { actionType: "REVOKE", pointsChanged: -revoke, orderId: order.id, returnId: ret.id });
         await tx.customer.update({
           where: { id: customer.id },
-          data: { totalSpent: Math.max(0, num(customer.totalSpent) - quote.totalRefund) },
+          // Chi tiêu được cộng theo số trước làm tròn, nên trừ lại cũng theo số đó.
+          data: { totalSpent: Math.max(0, num(customer.totalSpent) - (quote.totalRefund - quote.roundingAdjustment)) },
         });
         await tx.returnOrder.update({ where: { id: ret.id }, data: { customerSpendReversedAt: now } });
       }
@@ -231,9 +245,12 @@ export const returnRoutes: Route[] = [
     handler: async ({ query, user, permissions }) => {
       const kw = keywordOf(query);
       const reason = filterOf(query, "reason");
+      const from = filterOf(query, "fromDate");
+      const to = filterOf(query, "toDate");
       const where: Prisma.ReturnOrderWhereInput = {
         ...(canSeeAll(permissions) ? {} : { processedBy: user.id }),
         ...(reason ? { returnReason: reason } : {}),
+        ...(from || to ? { createdAt: { ...(from ? { gte: startOfDayVN(from) } : {}), ...(to ? { lte: endOfDayVN(to) } : {}) } } : {}),
         ...(kw ? {
           OR: [
             { returnCode: { contains: kw, mode: "insensitive" } },

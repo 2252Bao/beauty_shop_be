@@ -15,6 +15,7 @@ import { settingsRoutes } from "./settings";
 import { shiftRoutes } from "./shifts";
 import { stockRoutes } from "./stock";
 import { supplierRoutes } from "./suppliers";
+import { transferRoutes } from "./transfers";
 import { userRoutes } from "./users";
 
 /**
@@ -32,6 +33,7 @@ export const routes: Route[] = [
   ...supplierRoutes,
   ...purchaseOrderRoutes,
   ...stockRoutes,
+  ...transferRoutes,
   ...inventoryCheckRoutes,
   ...disposalRoutes,
   ...shiftRoutes,
