@@ -1,7 +1,7 @@
 /** Kiểu dữ liệu bán hàng, ca, đổi trả (DATABASE.md mục 25-30). */
 import type { ShiftInfo } from './api'
 
-export type OrderStatus = 'DRAFT' | 'COMPLETED' | 'CANCELLED'
+export type OrderStatus = 'DRAFT' | 'PENDING_PAYMENT' | 'COMPLETED' | 'CANCELLED'
 export type PaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CARD'
 export type OrderLineType = 'NORMAL' | 'GIFT'
 export type ReturnReason = 'DEFECTIVE' | 'CHANGE_OF_MIND'

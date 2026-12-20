@@ -570,6 +570,10 @@ CREATE TABLE "ORDERS" (
     "payment_method" VARCHAR(20),
     "amount_received" DECIMAL(12,2),
     "change_due" DECIMAL(12,2),
+    "payment_provider" VARCHAR(30),
+    "payment_code" VARCHAR(64),
+    "payment_transaction_id" VARCHAR(100),
+    "payment_status" VARCHAR(30),
     "status" VARCHAR(30) NOT NULL DEFAULT 'DRAFT',
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "completed_at" TIMESTAMP(3),
@@ -797,6 +801,8 @@ CREATE UNIQUE INDEX "RETURN_POLICY_RULES_policy_id_case_code_key" ON "RETURN_POL
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ORDERS_order_code_key" ON "ORDERS"("order_code");
+CREATE UNIQUE INDEX "ORDERS_payment_code_key" ON "ORDERS"("payment_code");
+CREATE UNIQUE INDEX "ORDERS_payment_transaction_id_key" ON "ORDERS"("payment_transaction_id");
 
 -- CreateIndex
 CREATE INDEX "ORDERS_status_completed_at_idx" ON "ORDERS"("status", "completed_at");

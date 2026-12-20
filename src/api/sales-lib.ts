@@ -9,6 +9,7 @@ import { expiryFieldsOf } from "./catalog";
 import { loyaltySettings, tierRank, type LoyaltySettings } from "./loyalty-lib";
 import { buildUsageIndex, loadPromotions, toDomainPromotions } from "./promo-lib";
 import { activeCheckIds, locationSellableQty, nextDailyCode, toBatch } from "./stock-lib";
+import { transferPaymentOf } from "./payment-lib";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 export type SnapshotBatch = ReturnType<typeof toBatch>;
@@ -352,7 +353,7 @@ export async function summarizeShift(db: Db, shift: { id: number; openingCash: u
   return {
     orderCount: completed.length,
     returnCount: returns.length,
-    draftCount: orders.filter((o) => o.status === "DRAFT").length,
+    draftCount: orders.filter((o) => o.status === "DRAFT" || o.status === "PENDING_PAYMENT").length,
     cashSales: cashCollected,
     transferSales: byMethod("BANK_TRANSFER"),
     cardSales: byMethod("CARD"),
@@ -376,6 +377,13 @@ export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 /** `OrderRecord` của FE. */
 export function toOrderRecord(o: OrderRow) {
   const draftCart = (o.draftCart ?? null) as unknown as (CartInput & { amountReceived?: number | null }) | null;
+  const payment = o.status === "PENDING_PAYMENT" && o.paymentMethod === "BANK_TRANSFER"
+    ? {
+        ...transferPaymentOf(o.orderCode, num(o.totalAmount) - num(o.exchangeCreditAmount)),
+        status: o.paymentStatus ?? "PENDING",
+        transactionId: o.paymentTransactionId,
+      }
+    : null;
   return {
     id: o.id,
     orderCode: o.orderCode,
@@ -406,7 +414,8 @@ export function toOrderRecord(o: OrderRow) {
     paymentMethod: o.paymentMethod as "CASH" | "BANK_TRANSFER" | "CARD" | null,
     amountReceived: numOrNull(o.amountReceived),
     changeDue: numOrNull(o.changeDue),
-    status: o.status as "DRAFT" | "COMPLETED" | "CANCELLED",
+    payment,
+    status: o.status as "DRAFT" | "PENDING_PAYMENT" | "COMPLETED" | "CANCELLED",
     createdAt: isoVN(o.createdAt),
     completedAt: isoVN(o.completedAt),
     pointsEarned: o.pointHistories.reduce((s, p) => s + p.pointsChanged, 0),

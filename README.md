@@ -31,6 +31,21 @@ Nếu không tải lại được quyền hoặc dữ liệu, cần kiểm tra k
 Ngừng kinh doanh sản phẩm yêu cầu quyền `PRODUCT_MANAGE` và vai trò `ADMIN` hoặc `STORE_MANAGER`.
 Nhân viên kho vẫn có thể thêm, sửa sản phẩm theo quyền được cấp.
 
+
+### QR chuyển khoản với SePay
+
+Thiết lập `SEPAY_PAYMENT_MODE=sandbox` cùng mã ngân hàng, số tài khoản và API key webhook trong `.env`.
+Test Mode dùng giao dịch giả, không chuyển tiền thật và webhook vẫn chạy qua `SePay CLI` về BE local.
+
+- Đơn chuyển khoản được tạo ở trạng thái `PENDING_PAYMENT`; chưa trừ tồn, chưa vào doanh thu.
+- BE chỉ hoàn tất khi webhook là tiền vào, khớp mã đơn và số tiền.
+- `paymentTransactionId` được lưu duy nhất để webhook gửi lặp không xử lý hai lần.
+- Khi demo Live, đổi chế độ sang `live` và dùng tài khoản thật; mọi giao dịch tạo trên Live đều là giao dịch thật.
+- Tạo webhook Test Mode dùng xác thực API key, sau đó chạy: `sepay webhook listen --forward localhost:5000/api/v1/payments/sepay/webhook`.
+- Khi dùng `sepay webhook listen` không có URL public, tạo webhook Test Mode kiểu “Không xác thực” và đặt `SEPAY_ALLOW_UNAUTHENTICATED_WEBHOOK=true`. Chỉ dùng cờ này trong sandbox.
+- Khi webhook Live qua HTTPS, dùng API key và bắt buộc đặt `SEPAY_ALLOW_UNAUTHENTICATED_WEBHOOK=false`.
+- Dashboard Test Mode: tạo giao dịch tiền vào bằng đúng `amount` và `payment.code` đang hiển thị trên POS.
+
 ### Khi đổi schema hoặc seed của FE
 
 - Sau khi sửa `prisma/schema.prisma`: `npm run prisma:generate` và sinh lại `prisma/schema.sql` bằng `npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > prisma/schema.sql`.

@@ -3,7 +3,7 @@ import { z } from "zod";
 import prisma from "../config/prisma";
 import { writeAudit } from "../core/audit";
 import { HttpError, filterOf, keywordOf, notFound, num, ok, paginate, parseBody } from "../core/http";
-import type { CtxUser, Route } from "../core/router";
+import { loadCtxUser, type CtxUser, type Route } from "../core/router";
 import { dayVN, endOfDayVN, startOfDayVN } from "../core/time";
 import { splitByBatches } from "../domain/pricing";
 import type { CartInput } from "../types/pos";
@@ -17,6 +17,7 @@ import {
   activeCheckIds, applyStockChange, assertBatchNotLocked, displayQtyOf, locationOf, locationSellableQty, warehouseChangeOf,
   type StockLocation, type Tx,
 } from "./stock-lib";
+import { assertSepayWebhookKey, sepayWebhookSchema, transferPaymentOf } from "./payment-lib";
 
 const cartSchema = z.object({
   items: z.array(z.object({
@@ -42,6 +43,11 @@ const draftSchema = cartSchema.extend({
 });
 type CompleteInput = z.infer<typeof completeSchema>;
 type DraftInput = z.infer<typeof draftSchema>;
+interface CompletePaymentOptions {
+  pendingOrderId: number;
+  paidAmount: number;
+  transactionId: string;
+}
 
 /** Thu ngân chỉ thấy chứng từ của mình; có quyền xác nhận bàn giao thì thấy tất cả. */
 export const canSeeAll = (permissions: string[]) => permissions.includes("POS_SHIFT_HANDOVER_CONFIRM");
@@ -85,10 +91,15 @@ export async function releaseStaleLocks(tx: Tx, batchId: number, active: Set<num
 }
 
 /** Hoàn tất đơn = một giao dịch (luật 40). Port từ `mocks/sales-complete.ts`. */
-export async function completeSale(input: CompleteInput, user: CtxUser, now: Date): Promise<number> {
+export async function completeSale(input: CompleteInput, user: CtxUser, now: Date, payment?: CompletePaymentOptions): Promise<number> {
   return prisma.$transaction(async (tx) => {
     const shift = await currentShiftOf(tx, user.id);
-    const draft = input.draftId ? await tx.order.findUnique({ where: { id: input.draftId } }) : null;
+    const draft = payment
+      ? await tx.order.findUnique({ where: { id: payment.pendingOrderId } })
+      : input.draftId ? await tx.order.findUnique({ where: { id: input.draftId } }) : null;
+    if (payment && (!draft || draft.status !== "PENDING_PAYMENT" || draft.cashierId !== user.id || draft.paymentMethod !== "BANK_TRANSFER")) {
+      throw new HttpError(409, "POS_PAYMENT_NOT_PENDING", "Đơn không còn ở trạng thái chờ thanh toán");
+    }
     if (input.draftId && (!draft || draft.status !== "DRAFT" || draft.cashierId !== user.id)) {
       throw new HttpError(409, "POS_DRAFT_NOT_FOUND", "Đơn nháp không còn tồn tại hoặc đã được xử lý");
     }
@@ -110,6 +121,9 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
     // Chỉ tiền mặt làm tròn đến 1.000đ, trên số còn phải thu sau khi trừ tín dụng đổi hàng. Giá từng dòng giữ nguyên.
     const due = settlementAmount(quote.amountDue, input.paymentMethod);
     const roundingAdjustment = due - quote.amountDue;
+    if (payment && (Math.abs(payment.paidAmount - due) > 0.01 || Math.abs(num(draft?.totalAmount) - num(draft?.exchangeCreditAmount) - due) > 0.01)) {
+      throw new HttpError(422, "POS_PAYMENT_AMOUNT_MISMATCH", "Số tiền nhận không khớp đơn hoặc đơn đã thay đổi sau khi tạo QR");
+    }
     let received: number | null = null;
     let change: number | null = null;
     if (input.paymentMethod === "CASH") {
@@ -129,6 +143,11 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
       totalAmount: pricing.totalAmount + roundingAdjustment, roundingAdjustment,
       exchangeReturnId: input.exchangeReturnId ?? null, exchangeCreditAmount: credit,
       paymentMethod: input.paymentMethod, amountReceived: received, changeDue: change, status: "COMPLETED", completedAt: now,
+      ...(payment ? {
+        paymentProvider: "SEPAY",
+        paymentTransactionId: payment.transactionId,
+        paymentStatus: "PAID",
+      } : {}),
     };
     const order = draft
       ? await tx.order.update({ where: { id: draft.id }, data: { ...header, draftCart: PrismaNS.DbNull } })
@@ -202,6 +221,80 @@ export async function completeSale(input: CompleteInput, user: CtxUser, now: Dat
     }
     return order.id;
   }, { timeout: 30_000 });
+}
+
+export async function startBankTransfer(input: CompleteInput, user: CtxUser, now: Date): Promise<number> {
+  const shift = await currentShiftOf(prisma, user.id);
+  const draft = input.draftId ? await prisma.order.findUnique({ where: { id: input.draftId } }) : null;
+  if (input.draftId && (!draft || draft.status !== "DRAFT" || draft.cashierId !== user.id)) {
+    throw new HttpError(409, "POS_DRAFT_NOT_FOUND", "Đơn nháp không còn tồn tại hoặc đã được xử lý");
+  }
+  if (input.items.length === 0) throw new HttpError(422, "POS_CART_EMPTY", "Giỏ hàng chưa có sản phẩm");
+  const credit = await exchangeCreditOf(prisma, input.exchangeReturnId);
+  const snap = await loadSnapshot();
+  const customer = await loadCustomer(prisma, input.customerId);
+  const { quote, pricing } = priceCart(snap, customer, input, now, { exchangeCreditAmount: credit });
+  if (quote.issues.length > 0) throw new HttpError(422, "POS_INSUFFICIENT_STOCK", quote.issues[0].message);
+  const rejection = voucherRejection(input, quote);
+  if (rejection) throw new HttpError(422, "PROM_VOUCHER_INVALID", rejection);
+  if (quote.amountDue <= 0) {
+    return completeSale(input, user, now);
+  }
+  const orderCode = draft?.orderCode ?? await nextOrderCode(prisma, now);
+  const payment = transferPaymentOf(orderCode, quote.amountDue);
+  const policy = await defaultPolicy();
+  const cart = {
+    items: input.items.map((i) => ({
+      productId: i.productId, quantity: i.quantity, batchId: i.batchId ?? null,
+      ...(i.takeFromDisplay !== undefined ? { takeFromDisplay: i.takeFromDisplay } : {}),
+    })),
+    customerId: input.customerId,
+    voucherCode: input.voucherCode,
+    pointsRequested: input.pointsRequested,
+    exchangeReturnId: input.exchangeReturnId ?? null,
+  };
+  const data = {
+    orderCode, shiftId: shift.id, cashierId: user.id, customerId: customer?.id ?? null, policyId: policy.id,
+    orderPromotionId: pricing.orderPromotionId, subtotalAmount: pricing.subtotalAmount, lineDiscountAmount: pricing.lineDiscountAmount,
+    tierDiscountAmount: pricing.tierDiscountAmount, orderDiscountAmount: pricing.orderDiscountAmount, pointsUsed: pricing.pointsUsed,
+    pointsDiscountAmount: pricing.pointsDiscountAmount, discountAmount: pricing.discountAmount, taxAmount: pricing.taxAmount,
+    totalAmount: pricing.totalAmount, exchangeReturnId: input.exchangeReturnId ?? null, exchangeCreditAmount: credit,
+    paymentMethod: "BANK_TRANSFER", paymentProvider: payment.provider, paymentCode: payment.code, paymentStatus: "PENDING",
+    status: "PENDING_PAYMENT", draftCart: cart as unknown as Prisma.InputJsonValue,
+  };
+  const order = draft
+    ? await prisma.order.update({ where: { id: draft.id }, data })
+    : await prisma.order.create({ data: { ...data, createdAt: now } });
+  return order.id;
+}
+
+async function handleSepayWebhook(body: unknown, authorization: string | undefined, now: Date) {
+  assertSepayWebhookKey(authorization);
+  const parsed = sepayWebhookSchema.parse(body);
+  if (parsed.transferType.toLowerCase() !== "in") return { ignored: true, reason: "NOT_INCOMING" };
+  const processed = await prisma.order.findUnique({ where: { paymentTransactionId: parsed.id } });
+  if (processed) return { ignored: true, reason: "ALREADY_PROCESSED", orderId: processed.id };
+  const text = [parsed.code, parsed.content, parsed.referenceCode].filter(Boolean).join(" ").toUpperCase();
+  const paymentCode = text.match(/BSHD\d{12}/)?.[0];
+  if (!paymentCode) return { ignored: true, reason: "NO_PAYMENT_CODE" };
+  const order = await prisma.order.findUnique({ where: { paymentCode } });
+  if (!order || order.status !== "PENDING_PAYMENT") return { ignored: true, reason: "ORDER_NOT_PENDING" };
+  const expectedAmount = num(order.totalAmount) - num(order.exchangeCreditAmount);
+  if (Math.abs(parsed.transferAmount - expectedAmount) > 0.01) {
+    await prisma.order.update({ where: { id: order.id }, data: { paymentStatus: "AMOUNT_MISMATCH" } });
+    return { ignored: true, reason: "AMOUNT_MISMATCH", expectedAmount, receivedAmount: parsed.transferAmount, orderId: order.id };
+  }
+  const cashier = await loadCtxUser(order.cashierId);
+  if (!cashier || cashier.status !== "ACTIVE") throw new HttpError(409, "POS_PAYMENT_CASHIER_INACTIVE", "Thu ngân lập đơn không còn hoạt động");
+  const cart = order.draftCart as unknown as CompleteInput | null;
+  if (!cart) throw new HttpError(409, "POS_PAYMENT_CART_MISSING", "Không còn dữ liệu giỏ hàng chờ thanh toán");
+  const id = await completeSale(
+    { ...cart, paymentMethod: "BANK_TRANSFER", draftId: null },
+    cashier,
+    now,
+    { pendingOrderId: order.id, paidAmount: parsed.transferAmount, transactionId: parsed.id },
+  );
+  return { ignored: false, orderId: id, transactionId: parsed.id };
 }
 
 /** Lưu hoặc cập nhật đơn nháp (chưa trừ tồn). */
@@ -318,8 +411,41 @@ export const orderRoutes: Route[] = [
     handler: async ({ body, user, now, permissions }) => {
       const input = parseBody(completeSchema, body);
       assertCartPermissions(input, permissions);
-      const id = await completeSale(input, user, now);
-      return ok(toOrderRecord(await findOrder(String(id))), "Thanh toán thành công", 201);
+      const id = input.paymentMethod === "BANK_TRANSFER"
+        ? await startBankTransfer(input, user, now)
+        : await completeSale(input, user, now);
+      const order = toOrderRecord(await findOrder(String(id)));
+      return ok(order, order.status === "PENDING_PAYMENT" ? "Đã tạo QR, chờ xác nhận thanh toán" : "Thanh toán thành công", 201);
+    },
+  },
+  {
+    method: "POST",
+    path: "/payments/sepay/webhook",
+    public: true,
+    handler: async ({ body, headers, now }) => {
+      const authorization = Array.isArray(headers.authorization) ? headers.authorization[0] : headers.authorization;
+      return ok(await handleSepayWebhook(parseBody(sepayWebhookSchema, body), authorization, now), "Đã nhận webhook SePay");
+    },
+  },
+  {
+    method: "POST",
+    path: "/orders/:id/payment/cancel",
+    permission: "POS_CHECKOUT",
+    handler: async ({ params, user }) => {
+      const order = await findOrder(params.id);
+      if (order.cashierId !== user.id) throw new HttpError(403, "AUTH_FORBIDDEN", "Chỉ thu ngân lập đơn mới được hủy thanh toán");
+      if (order.status !== "PENDING_PAYMENT") {
+        throw new HttpError(409, "POS_PAYMENT_NOT_PENDING", "Đơn không còn ở trạng thái chờ thanh toán");
+      }
+      await prisma.order.update({
+        where: { id: order.id },
+        data: {
+          status: "CANCELLED",
+          paymentStatus: "CANCELLED",
+          draftCart: PrismaNS.DbNull,
+        },
+      });
+      return ok(toOrderListItem(await findOrder(String(order.id))), "Đã hủy thanh toán, hàng tồn kho chưa bị trừ");
     },
   },
   {
